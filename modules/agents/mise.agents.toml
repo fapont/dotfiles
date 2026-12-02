@@ -42,6 +42,9 @@ root = "agents/home"
 # the desktop app doesn't start through `fnox exec`, so it has none of them.
 # Enforced (servers added by hand are left alone), so edits here reach Claude.
 "~/.config/claude/.claude.json/mcp"          = { source = "claude/mcp.json", merge = true }
+# Own skills: one link in the shared dir, one in Claude's (its skills/ also holds synced/).
+"~/.agents/skills/pr-care"                   = { source = "skills/pr-care", mode = "symlink" }
+"~/.config/claude/skills/pr-care"            = { source = "skills/pr-care", mode = "symlink" }
 
 # Third-party skills (skills.sh), installed once into the shared dir and linked
 # into Claude's. Update with `npx skills@latest update -g`.

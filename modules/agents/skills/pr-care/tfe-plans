@@ -1,0 +1,31 @@
+#!/bin/sh
+# Terraform Enterprise plans of a PR's head commit: per workspace its run status, the
+# planned changes, the change summary and errors. Drift is left out (the PR didn't cause it).
+# Usage: tfe-plans <pr-url|number>    Token: $TF_TOKEN, else fnox.
+set -eu
+pr=${1:?usage: tfe-plans <pr-url|number>}
+TF_TOKEN=${TF_TOKEN:-$(fnox get TF_TOKEN)}
+api() { curl -sfL -H "Authorization: Bearer $TF_TOKEN" "$host/api/v2/$1"; }
+
+sha=$(gh pr view "$pr" --json headRefOid -q .headRefOid)
+# TFE reports one status per organization, "Terraform Enterprise/<org>/…", linking to
+# https://<tfe host>/app/<org>/…: host and orgs come from there, nothing hardcoded.
+links=$(gh pr checks "$pr" --json name,link -q '.[] | select(.name | startswith("Terraform Enterprise/")) | .link')
+[ -n "$links" ] || { echo "no Terraform Enterprise check on this PR"; exit 0; }
+host=$(printf '%s\n' "$links" | head -n 1 | sed 's|^\(https://[^/]*\)/.*|\1|')
+orgs=$(printf '%s\n' "$links" | sed -n 's|^https://[^/]*/app/\([^/]*\)/.*|\1|p' | sort -u)
+
+for org in $orgs; do
+  api "organizations/$org/runs?search%5Bcommit%5D=$sha&page%5Bsize%5D=100" |
+    jq -r '.data[] | [.id, .attributes.status, .relationships.workspace.data.id, .relationships.plan.data.id] | @tsv' |
+    while IFS='	' read -r run status ws plan; do
+      name=$(api "workspaces/$ws" | jq -r .data.attributes.name)
+      echo "## $org/$name  $status  $host/app/$org/workspaces/$name/runs/$run"
+      # The plan log is Terraform's JSON UI, one event per line.
+      curl -sfL "$(api "plans/$plan" | jq -r '.data.attributes["log-read-url"]')" | jq -Rr 'fromjson? |
+        if .type == "planned_change" and .change.action != "read" then "  \(.change.action)\t\(.change.resource.addr)"
+        elif .type == "change_summary" then "  summary: +\(.changes.add) ~\(.changes.change) -\(.changes.remove) import \(.changes.import)"
+        elif .type == "diagnostic" and .diagnostic.severity == "error" then "  ERROR \(.diagnostic.summary): \(.diagnostic.detail)"
+        else empty end'
+    done
+done
