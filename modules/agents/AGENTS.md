@@ -8,6 +8,10 @@ Before starting work on any new topic/task in a git repo, always create a dedica
 - New task in an existing repo: `wt switch --create <branch-name>`.
 - Done: `wt remove` after the branch is merged, or `wt prune` to bulk-clean everything already merged.
 
+# Before opening a pull request
+
+Prove the change with evidence observed in this session, the most direct one it allows: reproduce the failure, fix, watch the same reproduction pass; run what the repo's CI runs (lint, typecheck, tests, `terraform validate`); for UI or runtime behavior, run it and look. Say in the PR description how it was proved. No proof possible → say so instead of opening it as if it were done.
+
 # After opening a pull request
 
-Take care of it with the `pr-care` skill (`~/.agents/skills/pr-care`): wait for the CI, fix what the change broke, read the Terraform Enterprise plans, notify me when all is green. Never merge it.
+Take care of it with the `pr-care` skill (`~/.agents/skills/pr-care`): wait for the CI, fix what the change broke, read the Terraform Enterprise plans, tell me whether it is ready to merge. Never merge it.
