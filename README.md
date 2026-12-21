@@ -109,8 +109,12 @@ sources every `*.zsh` there).
   User-scope MCP servers (`agents/claude/mcp.json`) are merged into `.claude.json`
   the same way, their key fetched from fnox by a `headersHelper` at connect time
   (the desktop app has no fnox env, so no `${VAR}`s).
-  Skills go in `~/.agents/skills/` (read by Codex, pi, Zed...), linked one by one
-  into Claude's; the herdr skill is regenerated from `herdr --skill` on bootstrap.
+  Skills are declared in `[skills]` (`agents/mise.agents.toml`, experimental):
+  own ones as `path:` (live), third-party ones from GitHub, held at a commit and
+  moved by `mise upgrade`. `mise skills sync --global` links them, with the skills
+  tools ship (mise, worktrunk, fnox...), into `~/.agents/skills/` (read by Codex,
+  pi, Zed...) and Claude's dir, one link per skill. `mise skills ls` shows where
+  each one lives. The herdr skill is regenerated from `herdr --skill` on bootstrap.
 - **Secrets**: `modules/secrets/home/.config/fnox/config.toml`, age-encrypted in
   the repo, decrypted locally.
 
@@ -126,6 +130,7 @@ sources every `*.zsh` there).
   (its dotfiles) and `mise bootstrap unapply <name>` (its system files and services);
   packages stay until `mise bootstrap packages prune`.
 - New file in a module's `home/`: `mise dot apply`. Removed one: `mise dot apply --prune`.
+- New skill: a `[skills.<name>]` entry in `agents/mise.agents.toml`, then `mise install && mise skills sync --global`.
 - Pull and apply: `mise run --skip-tools update`. Preview anything with `mise bootstrap --dry-run`.
 
 ## Migrating a machine from the old layout
