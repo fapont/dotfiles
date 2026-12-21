@@ -8,6 +8,7 @@ bun = "latest" # builds and runs the plugin
 # listen on the NetBird IP only, a token generated here and never printed
 # (`grep OVIS_TOKEN` the file to sign a device in), no usage counts.
 [bootstrap.hooks.post-tools]
+description = "Install the Ovis herdr plugin and its env file"
 run = '''
 herdr status server 2>/dev/null | grep -q '^status: running' || exit 0
 herdr plugin list | grep -q devswha.ovis || herdr plugin install devswha/ovis --yes

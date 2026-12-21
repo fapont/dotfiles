@@ -17,6 +17,7 @@ root = "omarchy/home"
 # from the Omarchy menu is never overridden. Retried until it succeeds (needs
 # the Hyprland session).
 [bootstrap.hooks.post-dotfiles]
+description = "Set the Catppuccin theme once"
 run = '''
 command -v omarchy-theme-set >/dev/null || exit 0
 marker="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/omarchy-theme-set"

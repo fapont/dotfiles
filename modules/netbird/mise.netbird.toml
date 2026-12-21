@@ -21,6 +21,7 @@ enabled = true
 # through Cloudflare WARP on the work Mac. Its default binds to the physical
 # interface, which WARP refuses: its new management connections (SSO) hang.
 [bootstrap.hooks.post-tools]
+description = "Install the NetBird daemon (sudo, only when the binary changed)"
 run = '''
 [ "$(uname)" = Darwin ] || exit 0
 src=$(mise which netbird) || exit 0
