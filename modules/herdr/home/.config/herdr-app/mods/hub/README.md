@@ -1,0 +1,108 @@
+# Hub — Herdr app mod
+
+The `/hub` cockpit inside the Herdr app: my spaces and agents, my hub tasks, my PRs, and routines that run on their own.
+It reads `~/.hub` (written by the `hub` skill) and GitHub (`gh`), and drives terminals through herdr-core (`hc`).
+
+Layout: `layouts/hub.json`. Linked into `~/.config/herdr-app` by the `herdr` dotfile group (`modules/herdr/mise.herdr.toml`).
+
+## Sidebar
+
+- **Rail**: `Tasks` · `Routines` · `Work` (back to the terminals). Badges: open tasks, routines whose last run failed, agents that need me.
+- **Spaces**: every Herdr space as a top-level row (click to switch to it), its agents under it with their status, PR (`#123 +40 -3`, approved) and how long ago they changed.
+- **Needs you**: an agent blocked on a permission (`✋`) or whose turn ended on a question (`?`) shows in red, with a red count on its space and in the heading. Hovering its row opens a card beside it: the question, Claude's own dialog choices (click one), a reply box when it asked a question, and `✕` to dismiss it until its state changes.
+- **Status bar**: need you · working · done · idle.
+- **Dock badge**: how many agents need me.
+
+## Tasks page
+
+The hub tasks (`~/.hub/tasks.yaml`) as a Kanban: To spec · Ready · In progress · Review · Merged · On hold (· Done).
+
+- A card moves on with its PRs: all out of draft → Review, all merged → Merged.
+- Per card: its Jira keys (links), its PRs with their state, and the next action — Open (its agent), Start, Spec, Resume, Triage, Hold, Done / Drop (click twice).
+- Filter field, and a field that adds a task (`/hub add …` in the hub session). Triage and Show done buttons.
+
+## Right panel (`⌘⌥B`)
+
+For the task shown in the center, an icon rail switches between:
+
+- **Brief**: the task's brief (`~/.hub/briefs/<id>.md`) and its hold note (`~/.hub/holds/<id>.md`).
+- **Review**: its PRs' unresolved review threads and reviews, sent back to its agent as one message.
+- **PRs**: its PRs, their CI checks (running, failed, passed), and the action they need (Fix CI, Resolve conflicts, Address review, Mark ready, Merge).
+- **Changes**: the agent's diff (local, branch or PR), commented line by line, then sent to the agent as one review.
+
+## Routines page
+
+Commands that run on their own while Herdr is open, declared in `~/.hub/routines.yaml`:
+
+```yaml
+- name: fix-ci
+  when: on ci-failed              # see "When" below
+  repo: [kube, solid-snake]       # optional, with "on …": only these repos
+  cwd: ~/Doctolib/{repo}          # default ~; {repo} = the event PR's repo
+  run: claude -p "CI failed on $HUB_PR_URL ($HUB_PR_BRANCH): find why and sum it up."
+  notify: failed                  # always (default) · failed · never
+  paused: false
+```
+
+**When**
+
+| `when` | runs |
+|---|---|
+| `manual` | only with ▷ Run |
+| `every 30m`, `every 2h` | at that interval |
+| `daily 09:00`, `weekdays 09:00`, `mon,thu 14:00` | at that local time |
+| `on ci-failed`, `on ci-passed`, `on changes-requested`, `on approved`, `on conflict`, `on merged` | when one of my open PRs changes so |
+| `on review-requested` | when a human asks my review on a new PR |
+
+- `run` is any shell command, run with `zsh -lic`: a script, `claude -p "…"`, `codex exec "…"`, `git pull`…
+  An event run gets `$HUB_EVENT $HUB_PR_URL $HUB_PR_REPO $HUB_PR_NUMBER $HUB_PR_BRANCH $HUB_PR_TITLE` (quoted: a PR title can't inject commands).
+- The rail checks every 30 s. A slot missed while Herdr was closed runs once when it opens again; a new routine counts from when it is added.
+  Events come from the GitHub fetch (every minute), compared with the previous one (kept across restarts); nothing fires when GitHub did not answer.
+- A scheduled or manual routine never runs twice at once; event runs may overlap (one per PR).
+- Each run is a herdr-core terminal with no space (out of the sidebar), labelled `hub.routine=<name>` and `hub.why=<what started it>`. An interactive command (`claude "…"` without `-p`) never ends: the routine stays running.
+
+**The page** (after Cockpit's Routines view)
+
+- Tiles: Running (and how many routines are active), This week (runs per day, ok / failed), Needs a look (unread failures), Next.
+- Filter on routines and runs.
+- Inbox: finished runs not read yet — status, last output line, age; `✉` marks one read, Mark all read.
+- Routines: state, schedule, `N new`, program, a strip of the last runs, next run. `▸` unfolds its runs; a running one opens live.
+- Side panel — a run: status, time, duration, exit code, why it ran, the end of its output, Read, Open in terminal, Run, Mark read. A routine: settings, next 3 runs, Run / Stop, Watch, Pause / Resume (edits the YAML with `yq`, keeping comments), Edit.
+- **Read**: the whole output in place of the lists, as Markdown when it looks like it, else plain (toggle), selectable.
+- **Open in terminal**: the log in `less` in a new tab.
+- New routine / Edit open `routines.yaml` in `$EDITOR`. A YAML error shows as a red banner (no routine runs until it is fixed).
+- A toast when a run ends (per `notify`), opening the page.
+
+**Logs**
+
+- Every finished run: `~/.hub/routines/runs/<routine>/<date>_<terminal>.log` (the whole output).
+- The run log (last 300 runs, with the end of each output and the read mark): shared state `hub.runlog` in `~/.config/herdr-app/shared.json`. A run's log file is removed when it leaves this log.
+- The last 5 terminals of each routine stay in herdr-core: `hc ls --all --label hub.routine=<name>`, `hc read <terminal>`.
+
+## Behind the scenes
+
+- **PR watch**: when a task's PR breaks (CI turns red, changes requested), its agent is told what to do and a toast says so.
+- **Recap**: back on a task's space after 15 min away, a toast sums up what its agent and PRs did.
+- **Links**: ⌘-click on a Jira or GitHub PR link in a terminal goes to the agent of the hub task it belongs to (else the browser).
+- **Hub session**: `/hub …` commands go to the Claude of the space named `hub`, started if none.
+
+## Commands and keys
+
+Palette (`⇧⌘P`): Hub: Tasks · Routines · open Routines · back to work · next agent that needs me · go to the hub session · triage Jira and Slack · open this task's PRs · refresh · toggle the side panel.
+
+Keys (in `~/.config/herdr-app/keys.json`, not in the dotfiles): `⌘⌥2` Tasks · `⌘⌥9` Work · `⌘J` / `⇧⌘J` next agent that needs me · `⇧⌘H` hub session · `⌘⌥B` side panel.
+
+## Files
+
+| file | what |
+|---|---|
+| `main.js` | the view, its copies (`props.view`), data refresh, routine scheduler and events, commands |
+| `side.js` | rail, spaces sidebar, needs-you cards, status bar |
+| `pages.js` | Tasks page |
+| `routines.js` | Routines page and reader |
+| `panel.js`, `review.js` | right panel |
+| `data.js` | data from `~/.hub`, GitHub and herdr-core; actions; routine runs and run log |
+| `logic.js` | pure rules (PR state, schedules, events…), tested by `logic.test.mjs` |
+| `ui.js`, `link.js` | building blocks, link handler |
+
+Develop: `node --test logic.test.mjs`, `herdr-app check .`. Saving reloads the mod, but sub-modules can stay stale: switch layout away and back (`herdr-app do layout.switch --name main`, then `hub`).

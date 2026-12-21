@@ -9,6 +9,11 @@ herdr = "latest"
 [dotfile_groups.herdr]
 root = "herdr/home"
 
+[dotfile_groups.herdr.entries]
+# Herdr refuses a module whose symlink resolves outside the mod dir, so the
+# whole dir is linked: the app dir itself then resolves to the repo.
+"~/.config/herdr-app/mods/hub" = { mode = "symlink" }
+
 # herdr-core: Herdr Mobile runs it over SSH and looks only on PATH and in
 # ~/.local/bin. Published outside GitHub releases (no mise backend), installed
 # once by its official script, then kept current by `hc update`.

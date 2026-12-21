@@ -1,0 +1,66 @@
+{
+  "place": "none",
+  "title": "Hub",
+  "link_handlers": [
+    {
+      "kind": "url",
+      "pattern": "^https://doctolib\\.atlassian\\.net/browse/[A-Z][A-Z0-9]+-\\d+"
+    },
+    {
+      "kind": "url",
+      "pattern": "^https://github\\.com/[^/]+/[^/]+/pull/\\d+"
+    }
+  ],
+  "palette": [
+    {
+      "title": "Hub: Tasks",
+      "command": "hub.tasks",
+      "words": "kanban board todo"
+    },
+    {
+      "title": "Hub: Routines",
+      "command": "hub.routines",
+      "words": "schedule cron scheduled jobs"
+    },
+    {
+      "title": "Hub: open Routines",
+      "command": "hub.routines-open",
+      "words": "routine runs inbox"
+    },
+    {
+      "title": "Hub: back to work",
+      "command": "hub.work",
+      "words": "terminal agent"
+    },
+    {
+      "title": "Hub: next agent that needs me",
+      "command": "hub.next",
+      "words": "blocked attention"
+    },
+    {
+      "title": "Hub: go to the hub session",
+      "command": "hub.session",
+      "words": "claude"
+    },
+    {
+      "title": "Hub: triage Jira and Slack",
+      "command": "hub.triage",
+      "words": "inbox"
+    },
+    {
+      "title": "Hub: open this task's PRs",
+      "command": "hub.prs",
+      "words": "pull request github"
+    },
+    {
+      "title": "Hub: refresh",
+      "command": "hub.refresh",
+      "words": "reload"
+    },
+    {
+      "title": "Hub: toggle the side panel",
+      "command": "hub.panel",
+      "words": "brief review prs checks ci changes diff"
+    }
+  ]
+}
