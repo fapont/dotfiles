@@ -28,8 +28,8 @@ mise run setup-netbird       # join the NetBird mesh (SSO)
 `--config-dir` links `~/.config/mise` to `machines/<machine>/` (it must be
 missing or empty: move an existing one aside), so the machine's modules apply
 from the first run. `--force-dotfiles` replaces the configs Omarchy pre-seeds.
-Needs mise 2026.10.21+. Afterwards:
-`mise run --skip-tools update` (pull + bootstrap). On macOS, a few
+Needs mise 2026.12.12+. Afterwards:
+`mise run --skip-tools update` (pull, update mise, bootstrap). On macOS, a few
 [permissions](#macos-permissions) stay manual.
 
 ## Layout
@@ -137,7 +137,7 @@ sources every `*.zsh` there).
 
 ```sh
 colima stop                                # its VM state moves with ~/.config/colima
-mise self-update                           # 2026.10.21+
+mise self-update                           # 2026.12.12+
 git -C ~/.dotfiles pull
 mv ~/.config/mise ~/.config/mise.old       # keep machine-local fragments:
 cp ~/.config/mise.old/conf.d/doctolib.toml ~/.dotfiles/modules/doctolib.local.toml

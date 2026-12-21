@@ -1,6 +1,6 @@
 # Settings and tasks for every machine. Named mise.toml, not mise.core.toml: a
 # conf.d folder's mise.toml always loads, whatever the machine's module list.
-min_version = "2026.10.21"
+min_version = "2026.12.12"
 
 [settings]
 # Supply-chain cooldown: `latest` resolves to releases at least this old (mise's
@@ -26,9 +26,11 @@ credential_command = '[ -z "$MISE_GH_CREDENTIAL" ] && MISE_GH_CREDENTIAL=1 gh au
 # (a failing one would stop it). Tasks get MISE_ENV = the module list read at
 # start, so bootstrap drops it to read the list the pull may have changed.
 # --update also refreshes package metadata and pulls [bootstrap.repos].
+# --self-update first updates mise, then applies with the new binary, so a pull
+# that raises min_version still applies.
 [tasks.update]
 description = "Pull this repository, then apply it"
 run = [
   "git -C ~/.dotfiles pull --ff-only",
-  "env -u MISE_ENV mise bootstrap --update --prune-dotfiles",
+  "env -u MISE_ENV mise bootstrap --self-update --update --prune-dotfiles",
 ]
