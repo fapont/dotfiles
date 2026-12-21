@@ -94,3 +94,50 @@ test("checks sort worst first", async () => {
   assert.ok(s.running);
   assert.ok(!checkSummary([]).running);
 });
+
+test("routines: when parses and schedules", async () => {
+  const { parseWhen, nextRun } = await import("./logic.js");
+  assert.deepEqual(parseWhen("manual"), { manual: true });
+  assert.deepEqual(parseWhen("every 30m"), { every: 1_800_000 });
+  assert.deepEqual(parseWhen("every 2h"), { every: 7_200_000 });
+  assert.equal(parseWhen("daily 25:00"), null);
+  assert.equal(parseWhen("funday 09:00"), null);
+  assert.equal(parseWhen("tomorrow"), null);
+  // Friday 2026-12-18 10:00 local.
+  const fri = new Date(2026, 11, 18, 10, 0).getTime();
+  assert.equal(nextRun("every 30m", fri), fri + 1_800_000);
+  assert.equal(nextRun("daily 09:00", fri), new Date(2026, 11, 19, 9, 0).getTime());
+  assert.equal(nextRun("daily 11:00", fri), new Date(2026, 11, 18, 11, 0).getTime());
+  assert.equal(nextRun("weekdays 09:00", fri), new Date(2026, 11, 21, 9, 0).getTime()); // skips the weekend
+  assert.equal(nextRun("mon,thu 14:00", fri), new Date(2026, 11, 21, 14, 0).getTime());
+  assert.equal(nextRun("manual", fri), null);
+  // Catch-up: last ran Thursday, app reopened Friday 10:00 → the Friday 09:00 slot is due.
+  assert.ok(nextRun("daily 09:00", new Date(2026, 11, 17, 9, 0).getTime()) <= fri);
+});
+
+test("routines: events from GitHub changes", async () => {
+  const { parseWhen, nextRun, prEvents, routinesFor, withEvent } = await import("./logic.js");
+  assert.deepEqual(parseWhen("on ci-failed"), { on: "ci-failed" });
+  assert.equal(parseWhen("on lunch"), null);
+  assert.equal(nextRun("on ci-failed", 0), null);
+  const a = { url: "a", repo: "kube", number: 1, branch: "b", title: "it's", ci: "PENDING" };
+  const prev = { mine: [a], merged: [], reviews: [{ url: "r1" }] };
+  assert.deepEqual(prEvents(null, prev), []);
+  const next = { mine: [{ ...a, ci: "FAILURE", isConflicting: true }], merged: [], reviews: [{ url: "r1" }, { url: "r2", repo: "x" }, { url: "r3", bot: true }] };
+  assert.deepEqual(prEvents(prev, next).map((e) => `${e.event}:${e.pr.url}`), ["ci-failed:a", "conflict:a", "review-requested:r2"]);
+  assert.deepEqual(prEvents(prev, { mine: [], merged: [{ url: "a", repo: "kube" }], reviews: [] }).map((e) => e.event), ["merged"]);
+  assert.deepEqual(prEvents(next, next), []);
+  const rs = [{ name: "fix", when: "on ci-failed" }, { name: "kube", when: "on ci-failed", repo: "kube" }, { name: "web", when: "on ci-failed", repo: ["web"] }, { name: "off", when: "on ci-failed", paused: true }];
+  assert.deepEqual(routinesFor(rs, { event: "ci-failed", pr: a }).map((r) => r.name), ["fix", "kube"]);
+  const line = withEvent("echo $HUB_PR_TITLE", { event: "ci-failed", pr: a });
+  assert.ok(line.startsWith("export HUB_EVENT='ci-failed' HUB_PR_URL='a' HUB_PR_REPO='kube' HUB_PR_NUMBER='1' HUB_PR_BRANCH='b' HUB_PR_TITLE='it'\\''s'; echo"));
+  assert.equal(withEvent("x", null), "x");
+});
+
+test("routines: output kind and shell quoting", async () => {
+  const { looksMarkdown, shq } = await import("./logic.js");
+  assert.ok(looksMarkdown("Summary\n\n## PRs\n- api#1 waits"));
+  assert.ok(looksMarkdown("| a | b |\n|---|---|"));
+  assert.ok(!looksMarkdown("routine ran at 10:00\nfatal: unable to access github.com"));
+  assert.equal(shq("it's"), `'it'\\''s'`);
+});

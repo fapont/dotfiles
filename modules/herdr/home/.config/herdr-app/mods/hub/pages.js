@@ -1,7 +1,7 @@
-// The center page, shown in place of the work: Tasks (a Kanban). Methods mixed into the Hub view.
+// The center pages, shown in place of the work: Tasks (a Kanban), and Routines (routines.js). Methods mixed into the Hub view.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { theme, run, notify } from "herdr";
+import { theme, run, notify, shared } from "herdr";
 import { prState, prActions, columnOf, jiraKeys } from "./logic.js";
 import { data, agentOf, prsOf, hub, say, sh, focusAgent } from "./data.js";
 import { chip, button, link, tint, GLYPH } from "./ui.js";
@@ -13,6 +13,8 @@ const jiraUrl = (key) => `https://doctolib.atlassian.net/browse/${key}`;
 export const pages = {
   renderPage() {
     const t = theme();
+    if (shared("hub.page") === "routines") return v_flex().id("hub-page-routines").size_full().bg(t.background).rounded(10).border_1()
+      .border_color(t.border).text_color(t.foreground).text_size(13).child(this.renderRoutines());
     return v_flex().id("hub-page-tasks").size_full().overflow_y_scrollbar().px(28).py(22).gap(4)
       .bg(t.background).rounded(10).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(this.renderTasks())

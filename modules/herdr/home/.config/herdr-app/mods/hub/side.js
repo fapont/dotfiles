@@ -1,14 +1,14 @@
-// Sidebar views: the rail (Tasks / Work), the spaces with their agents and what they ask me, the status strip.
+// Sidebar views: the rail (Tasks / Routines / Work), the spaces with their agents and what they ask me, the status strip.
 // Methods mixed into the Hub view (this = the view copy).
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, Popup } from "gpui-base";
 import { agents, terminals, spaces, focused, theme, shared, layout, run } from "herdr";
 import { ago } from "./logic.js";
-import { data, needs, ask, prsOf, changedAt, dismiss, say, press, show, focusAgent, SHOWN } from "./data.js";
+import { data, needs, ask, prsOf, changedAt, dismiss, say, press, show, focusAgent, SHOWN, runsOf } from "./data.js";
 import { GLYPH, heading, lines, tint } from "./ui.js";
 
 export const find = (node, id) => (node?.id === id ? node : (node?.children ?? []).map((c) => find(c, id)).find(Boolean));
-export const centerPage = () => (find(layout(), "center")?.active === "page" ? "tasks" : null);
+export const centerPage = () => (find(layout(), "center")?.active === "page" ? shared("hub.page") ?? "tasks" : null);
 
 // The agent's own words for what it's on, without its status glyph.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}[(]+/u, "").trim();
@@ -23,6 +23,8 @@ export function counts() {
     idle: all.filter((a) => a.status === "idle").length,
     done: all.filter((a) => a.status === "done").length,
     tasks: (d?.tasks ?? []).filter((t) => SHOWN.includes(t.status)).length,
+    // Routines whose last run failed.
+    routinesFailed: (d?.routines ?? []).filter((r) => { const t = runsOf(r.name)[0]; return t?.state === "finished" && t.exit_code !== 0; }).length,
   };
 }
 
@@ -60,6 +62,7 @@ export const side = {
     };
     return h_flex().id("hub-rail").size_full().px(10).gap(4).items_center().bg(t.chrome)
       .child(item("tasks", "▦", "Tasks", c.tasks, "muted"))
+      .child(item("routines", "↻", "Routines", c.routinesFailed, "blocked"))
       .child(item("work", "▣", "Work", c.needs, "blocked"));
   },
 

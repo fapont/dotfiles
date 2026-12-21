@@ -155,3 +155,75 @@ export function checkSummary(checks) {
   const n = Object.fromEntries(BUCKET_ORDER.map((k) => [k, list.filter((c) => c.bucket === k).length]));
   return { list, n, running: n.pending > 0 };
 }
+
+// ---- Routines: when they run ----
+// `when`: "manual", "every 30m" / "every 2h", "daily 09:00", "weekdays 09:00", "mon,thu 14:00", "on <event>".
+const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+export const EVENTS = ["ci-failed", "ci-passed", "changes-requested", "approved", "conflict", "merged", "review-requested"];
+export function parseWhen(when) {
+  const s = String(when ?? "manual").trim().toLowerCase();
+  if (s === "manual") return { manual: true };
+  const on = s.match(/^on ([a-z-]+)$/)?.[1];
+  if (on) return EVENTS.includes(on) ? { on } : null;
+  let m = s.match(/^every (\d+) ?(m|min|h)$/);
+  if (m && +m[1] > 0) return { every: +m[1] * (m[2] === "h" ? 3_600_000 : 60_000) };
+  m = s.match(/^(daily|weekdays|[a-z]{3}(?:,[a-z]{3})*) (\d{1,2}):(\d{2})$/);
+  if (!m || +m[2] > 23 || +m[3] > 59) return null;
+  const days = m[1] === "daily" ? [0, 1, 2, 3, 4, 5, 6] : m[1] === "weekdays" ? [1, 2, 3, 4, 5] : m[1].split(",").map((d) => DAYS.indexOf(d));
+  return days.includes(-1) ? null : { days, h: +m[2], min: +m[3] };
+}
+
+// The first run after `from` (ms), local time; null for manual or an unreadable `when`.
+export function nextRun(when, from) {
+  const w = parseWhen(when);
+  if (!w || w.manual || w.on) return null;
+  if (w.every) return from + w.every;
+  const d = new Date(from);
+  for (let i = 0; i < 8; i++) {
+    const c = new Date(d.getFullYear(), d.getMonth(), d.getDate() + i, w.h, w.min);
+    if (c.getTime() > from && w.days.includes(c.getDay())) return c.getTime();
+  }
+  return null;
+}
+
+// What changed on GitHub between two fetches, as routine events: [{ event, pr }]. `prev` and `next` hold
+// mine (my open PRs), merged (my merged PRs) and reviews (PRs asking my review). No prev: no events.
+export function prEvents(prev, next) {
+  if (!prev) return [];
+  const out = [];
+  const was = Object.fromEntries((prev.mine ?? []).map((pr) => [pr.url, pr]));
+  for (const pr of next.mine ?? []) {
+    const w = was[pr.url];
+    if (!w) continue;
+    if (failing(pr.ci) && !failing(w.ci)) out.push({ event: "ci-failed", pr });
+    if (pr.ci === "SUCCESS" && w.ci !== "SUCCESS") out.push({ event: "ci-passed", pr });
+    if (pr.review === "CHANGES_REQUESTED" && w.review !== "CHANGES_REQUESTED") out.push({ event: "changes-requested", pr });
+    if (pr.review === "APPROVED" && w.review !== "APPROVED") out.push({ event: "approved", pr });
+    if (pr.isConflicting && !w.isConflicting) out.push({ event: "conflict", pr });
+  }
+  const merged = new Set((prev.merged ?? []).map((pr) => pr.url));
+  for (const pr of next.merged ?? []) if (was[pr.url] && !merged.has(pr.url)) out.push({ event: "merged", pr });
+  const asked = new Set((prev.reviews ?? []).map((pr) => pr.url));
+  for (const pr of next.reviews ?? []) if (!pr.bot && !asked.has(pr.url)) out.push({ event: "review-requested", pr });
+  return out;
+}
+
+// Routines listening to an event, filtered by their optional repo (a name or a list).
+export function routinesFor(routines, { event, pr }) {
+  return routines.filter((r) => !r.paused && parseWhen(r.when)?.on === event
+    && (!r.repo || [r.repo].flat().map(String).includes(pr.repo)));
+}
+
+// A value single-quoted for zsh.
+export const shq = (v) => `'${String(v ?? "").replace(/'/g, `'\\''`)}'`;
+
+// Whether a run's output reads as Markdown (headings, lists, fences, tables), else it shows as plain lines.
+export const looksMarkdown = (text) => /^(#{1,6} |[-*] |\d+\. |```|\|.*\|)/m.test(String(text ?? ""));
+
+// The run line with the event's context as environment variables, single-quoted for zsh.
+export function withEvent(run, ev) {
+  if (!ev) return run;
+  const q = shq;
+  const env = { HUB_EVENT: ev.event, HUB_PR_URL: ev.pr.url, HUB_PR_REPO: ev.pr.repo, HUB_PR_NUMBER: ev.pr.number, HUB_PR_BRANCH: ev.pr.branch, HUB_PR_TITLE: ev.pr.title };
+  return `export ${Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" ")}; ${run}`;
+}

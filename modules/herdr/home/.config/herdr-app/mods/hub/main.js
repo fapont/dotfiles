@@ -3,20 +3,21 @@
 //            ~/.hub and GitHub every minute, wakes agents whose PR broke, keeps the Dock badge,
 //            reads blocked agents' dialog options, and takes the hub.* keys and palette entries.
 //   spaces   sidebar: every space (click to switch), its agents, and what they ask me, answerable in place
-//   page     center: Tasks (a Kanban) (layout stack "center", in place of the work)
+//   page     center: Tasks (a Kanban) or Routines (layout stack "center", in place of the work)
 //   review   right panel: the shown agent's diff, commented line by line, sent back as one review
 //   status   status bar: need you / working / done / idle
 //   panel-rail, brief, comments, prs   the right panel (panel.js): the shown task's brief, its
 //            PRs' review comments sent back to its agent, its PRs and their CI checks
 import { View } from "gpui-kit";
 import { agents, focused, setShared, shared, setBadge, notify, props, checking, window, nextCommand, layout, run, hc as hcRun } from "herdr";
-import { isTaskPr, prActions, breaks, parseOptions, ago } from "./logic.js";
-import { resolveBins, fetchData, data, needs, ask, agentOf, prsOf, say, hub, show, focusAgent, open } from "./data.js";
+import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor } from "./logic.js";
+import { resolveBins, fetchData, data, needs, ask, agentOf, prsOf, say, hub, show, focusAgent, open, runRoutine, readRuns, recordRun, sh, KEEP_RUNS } from "./data.js";
 import { CI, REVIEW } from "./ui.js";
 import { side, centerPage, counts, find } from "./side.js";
 import { pages } from "./pages.js";
 import { review } from "./review.js";
 import { panel, PANEL_TABS } from "./panel.js";
+import { routinesView } from "./routines.js";
 
 const REFRESH_MS = 60_000;
 // A recap when coming back to a task's space after this long.
@@ -27,7 +28,7 @@ class Hub extends View {
     this.view = props()?.view ?? p?.view ?? "page";
     if (this.view === "review") this.initReview(cx);
     if (this.view === "spaces") this.initReplies();
-    if (this.view === "page") this.initPages();
+    if (this.view === "page") { this.initPages(); this.initRoutines(); }
     if (["brief", "comments", "prs"].includes(this.view)) this.initPanel(cx);
     if (this.view !== "rail" || checking()) return;
     setShared("hub.opts", {}); // re-read dialogs with this build's parser
@@ -36,6 +37,8 @@ class Hub extends View {
     this.refresh(cx);
     cx.timer.every(REFRESH_MS, (cx) => window()?.visible !== false && this.refresh(cx));
     cx.timer.every(2_000, (cx) => this.readOptions(cx));
+    cx.timer.every(5_000, (cx) => this.pollRuns(cx));
+    cx.timer.every(30_000, () => this.schedule());
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -53,8 +56,65 @@ class Hub extends View {
       const prev = data();
       if (d.gh === false && prev) Object.assign(d, { mine: prev.mine, merged: prev.merged, week: prev.week, reviews: prev.reviews });
       this.wake(d);
+      this.fire(d);
       setShared("hub.data", d);
       cx.notify();
+    });
+  }
+
+  // Starts the routines listening to what changed on GitHub since the last fetch, even one made before the
+  // app was closed. Skipped when GitHub did not answer (its lists would look emptied, then refilled).
+  fire(d) {
+    if (!d.gh) return;
+    let prev = null;
+    try { prev = JSON.parse(localStorage.getItem("hub.events.prev") ?? "null"); } catch {}
+    const pick = (pr) => ({ url: pr.url, repo: pr.repo, number: pr.number, branch: pr.branch, title: pr.title, ci: pr.ci, review: pr.review, isConflicting: pr.isConflicting, bot: pr.bot });
+    const next = { mine: d.mine.map(pick), merged: d.merged.map(pick), reviews: d.reviews.map(pick) };
+    for (const ev of prEvents(prev, next)) for (const r of routinesFor(d.routines ?? [], ev)) runRoutine(r, ev);
+    try { localStorage.setItem("hub.events.prev", JSON.stringify(next)); } catch {}
+  }
+
+  // Starts the routines that are due. A routine seen for the first time starts counting from now;
+  // one whose slot passed while the app was closed runs once when it opens again.
+  schedule() {
+    const routines = data()?.routines;
+    if (!routines) return;
+    let last = {};
+    try { last = JSON.parse(localStorage.getItem("hub.routines.last") ?? "{}"); } catch {}
+    const now = Date.now();
+    for (const r of routines) {
+      last[r.name] ??= now;
+      const next = nextRun(r.when, last[r.name]);
+      if (r.paused || next === null || next > now) continue;
+      last[r.name] = now;
+      runRoutine(r, null, `scheduled · ${r.when}`);
+    }
+    try { localStorage.setItem("hub.routines.last", JSON.stringify(last)); } catch {}
+    setShared("hub.routineLast", last);
+  }
+
+  // Routines' runs into shared("hub.runs"); each one that ends goes to the run log, with a toast (as the
+  // routine's `notify` says: always, failed or never) opening the Routines page; old terminals removed.
+  pollRuns(cx) {
+    const routines = data()?.routines;
+    if (!routines?.length || this.polling) return;
+    this.polling = true;
+    cx.spawn(async () => {
+      const runs = await readRuns(routines).finally(() => (this.polling = false));
+      const before = shared("hub.runs");
+      for (const [name, list] of Object.entries(runs)) {
+        for (const t of list) {
+          const was = before?.[name]?.find((x) => x.address === t.address);
+          if (!before || t.state !== "finished" || (was && was.state === "finished")) continue;
+          const ok = t.exit_code === 0;
+          const mode = routines.find((r) => r.name === name)?.notify ?? "always";
+          recordRun(name, t).then((e) => e && (mode === "always" || (mode === "failed" && !ok))
+            && notify({ title: `Routine ${name}: ${ok ? "done" : `failed (exit ${t.exit_code})`}`, body: e.summary || "See it in Routines",
+              level: ok ? "success" : "error", action: { name: "hub.routines-open" } }));
+        }
+        for (const old of list.filter((t) => t.state === "finished").slice(KEEP_RUNS)) sh("hc", ["rm", old.address]);
+      }
+      setShared("hub.runs", runs);
     });
   }
 
@@ -93,7 +153,9 @@ class Hub extends View {
 
   command(c) {
     const page = centerPage();
-    if (c === "tasks" || c === "todo") return show(page ? null : "tasks");
+    if (c === "todo") c = "tasks";
+    if (c === "tasks" || c === "routines") return show(page === c ? null : c);
+    if (c === "routines-open") return show("routines");
     if (c === "work") return show(null);
     if (c === "panel") {
       // ponytail: layout() can lag in this copy, so the app's own toggle decides open or closed.
@@ -158,5 +220,5 @@ class Hub extends View {
     return this.renderPage();
   }
 }
-Object.assign(Hub.prototype, side, pages, review, panel);
+Object.assign(Hub.prototype, side, pages, review, panel, routinesView);
 export default Hub;

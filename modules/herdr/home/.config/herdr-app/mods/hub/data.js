@@ -1,7 +1,7 @@
 // Data and actions shared by every hub view. The rail copy (always shown) fetches and shares;
 // the other copies only read shared("hub.data") and the live herdr state.
-import { agents, terminals, spaces, exec, home, run, shared, setShared, notify } from "herdr";
-import { isTaskPr } from "./logic.js";
+import { agents, terminals, spaces, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
+import { isTaskPr, withEvent } from "./logic.js";
 
 export const SHOWN = ["inbox", "spec", "ready", "in_progress", "review", "on_hold"];
 
@@ -40,9 +40,10 @@ export async function fetchData() {
   const errors = [];
   const settle = (p, empty) => p.catch((e) => (errors.push(String(e.message ?? e)), empty));
   const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
-  const [all, gh] = await Promise.all([
+  const [all, gh, routines] = await Promise.all([
     settle(json("yq", ["-o", "json", `${home()}/.hub/tasks.yaml`]), []),
     settle(json("gh", ["api", "graphql", "-f", `query=${query(weekAgo)}`]), null),
+    settle(readTextFile(ROUTINES).then((t) => (t?.trim() ? json("yq", ["-o", "json", ROUTINES]) : [])), []),
   ]);
   const g = gh?.data;
   const direct = new Set((g?.direct.nodes ?? []).map((pr) => pr.url));
@@ -55,6 +56,7 @@ export async function fetchData() {
     week: g?.week.issueCount ?? 0,
     reviews: (g?.reviews.nodes ?? []).map((pr) => ({ ...base(pr), author: pr.author?.login, bot: pr.author?.__typename === "Bot",
       direct: direct.has(pr.url) })),
+    routines: (Array.isArray(routines) ? routines : []).filter((r) => r?.name && r?.run),
     gh: Boolean(g),
     errors,
     at: Date.now(),
@@ -145,4 +147,77 @@ export async function worktreeOf(cwd, branches) {
     if (hit) return hit.path;
   }
   return null;
+}
+
+// ---- Routines: commands from ~/.hub/routines.yaml, each run a herdr-core terminal with no space
+// (out of the sidebar), labelled hub.routine=<name>. Its terminals, finished ones included, are the run
+// history: the rail reads them (pollRuns) into shared("hub.runs"), newest first.
+export const ROUTINES = `${home()}/.hub/routines.yaml`;
+export const KEEP_RUNS = 5;
+export const runsOf = (name) => shared("hub.runs")?.[name] ?? [];
+export const isRunning = (name) => runsOf(name).some((t) => t.state !== "finished");
+
+// `ev` ({ event, pr }): the GitHub change that triggered it; `why`: otherwise, what started it. Event runs may overlap (one per PR);
+// scheduled and manual ones don't. `cwd` may hold {repo}, the PR's repo.
+export async function runRoutine(r, ev, why = "by hand") {
+  if (!ev && isRunning(r.name)) return notify({ title: `Routine ${r.name}`, body: "Still running: not started again." });
+  const cwd = String(r.cwd ?? "~").replace("{repo}", ev?.pr.repo ?? "").replace(/^~(?=\/|$)/, home());
+  if (ev) why = `${ev.event} ${ev.pr.repo}#${ev.pr.number}`;
+  const res = await sh("hc", ["run", "--bg", "--no-parent", "--json", "--label", `hub.routine=${r.name}`, "--label", `hub.why=${why}`,
+    "--cwd", cwd, "--", "zsh", "-lic", withEvent(r.run, ev)]);
+  if (res.code !== 0) notify({ title: `Routine ${r.name} did not start`, body: res.stderr.trim().slice(0, 200), level: "error" });
+}
+
+// Every routine's runs: hc ls filtered by label (state, exit code), plus hc get once per run for its start
+// time and why it ran.
+const started = new Map();
+export async function readRuns(routines) {
+  const out = {};
+  for (const r of routines) {
+    const ls = await sh("hc", ["ls", "--all", "--json", "--label", `hub.routine=${r.name}`]).catch(() => null);
+    let list = [];
+    try { list = JSON.parse(ls.stdout).terminals; } catch { continue; }
+    for (const t of list) if (!started.has(t.address)) {
+      const g = await sh("hc", ["get", t.address, "--json"]).catch(() => null);
+      try { const j = JSON.parse(g.stdout); started.set(t.address, { at: j.created_ms, why: j.labels?.["hub.why"] ?? "" }); } catch {}
+    }
+    out[r.name] = list.map((t) => ({ address: t.address, state: t.state, exit_code: t.exit_code, created_ms: started.get(t.address)?.at ?? 0, why: started.get(t.address)?.why ?? "" }))
+      .sort((a, b) => b.created_ms - a.created_ms);
+  }
+  return out;
+}
+
+// The run log, newest first (persisted in shared state): every finished run with the end of its output, kept past
+// its terminal. The whole output goes to its own file, ~/.hub/routines/runs/<routine>/<date>.log, removed when
+// the run leaves the log. The Routines page reads both; `read` is the inbox's mark.
+const LOG_MAX = 300;
+export const runLog = () => shared("hub.runlog") ?? [];
+export const setRunLog = (f) => setShared("hub.runlog", f(runLog()));
+export async function recordRun(name, t) {
+  const id = `${t.address}:${t.created_ms}`;
+  if (runLog().some((e) => e.id === id)) return null;
+  const [g, r] = await Promise.all([sh("hc", ["get", t.address, "--json"]), sh("hc", ["read", t.address])].map((p) => p.catch(() => ({ stdout: "" }))));
+  let j = {};
+  try { j = JSON.parse(g.stdout); } catch {}
+  const text = r.stdout.replace(/\s+$/, "");
+  const lines = text.split("\n");
+  const d = new Date(t.created_ms);
+  const p2 = (n) => String(n).padStart(2, "0");
+  const dir = `${home()}/.hub/routines/runs/${name.replace(/[^\w.-]/g, "_")}`;
+  const file = `${dir}/${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}_${t.address}.log`;
+  const saved = await sh("mkdir", ["-p", dir]).then(() => writeTextFile(file, `${text}\n`, null)).then(() => true, () => false);
+  const e = { id, name, address: t.address, started: t.created_ms, ended: j.finished_ms ?? Date.now(), code: t.exit_code, why: t.why,
+    output: lines.slice(-80).join("\n"), summary: (lines.filter((l) => l.trim()).at(-1) ?? "").trim().slice(0, 160), read: false,
+    log: saved ? file : null };
+  const log = runLog();
+  for (const old of log.slice(LOG_MAX - 1)) if (old.log) sh("rm", ["-f", old.log]);
+  setShared("hub.runlog", [e, ...log].slice(0, LOG_MAX));
+  return e;
+}
+
+// Pauses or resumes a routine in routines.yaml (yq keeps the comments).
+export async function setPaused(name, paused) {
+  const r = await sh("yq", ["-i", `(.[] | select(.name == ${JSON.stringify(name)})).paused = ${paused}`, ROUTINES]);
+  if (r.code !== 0) notify({ title: `Could not ${paused ? "pause" : "resume"} ${name}`, body: r.stderr.trim().slice(0, 200), level: "error" });
+  run("hub.refresh");
 }

@@ -18,6 +18,16 @@
       "words": "kanban board todo"
     },
     {
+      "title": "Hub: Routines",
+      "command": "hub.routines",
+      "words": "schedule cron scheduled jobs"
+    },
+    {
+      "title": "Hub: open Routines",
+      "command": "hub.routines-open",
+      "words": "routine runs inbox"
+    },
+    {
       "title": "Hub: back to work",
       "command": "hub.work",
       "words": "terminal agent"
