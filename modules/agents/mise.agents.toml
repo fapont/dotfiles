@@ -4,9 +4,9 @@
 #                        live settings.json by the [dotfiles] entries below
 #   claude/mcp.json      user-scope MCP servers, merged into .claude.json
 #   home/                plain config files (ccstatusline)
-# Shared skills live in ~/.agents/skills/<name>/ (Agent Skills format), the
-# global dir Codex, pi, Zed... read natively; agents with their own dir get one
-# link per skill (Claude keeps a synced/ dir in its skills/, so never the whole dir).
+# Skills: declared in [skills] below, linked one by one by `mise skills sync
+# --global` into each skills.global_dirs entry: ~/.agents/skills (read natively by
+# Codex, pi, Zed...) and Claude's own (which also holds synced/, left alone).
 
 [tools]
 claude = "latest"
@@ -19,6 +19,30 @@ node = "lts"
 [shell_alias]
 wsc = 'wt switch --create --execute=claude'
 claude = 'fnox exec -- claude'
+
+# [skills] is experimental (this also opts into mise's other experimental features).
+[settings]
+experimental = true
+
+# Relative to ~. mise owns only the links it made (.mise-skills.json in each dir).
+[settings.skills]
+global_dirs = [".agents/skills", ".config/claude/skills"]
+prune = true
+
+# Own skills: linked where they are, edits are live.
+[skills.pr-care]
+source = "path:~/.dotfiles/modules/agents/skills/pr-care"
+
+# Third-party: fetched into mise's store, held at the commit first resolved,
+# moved by `mise upgrade` (so `mise run update`) after minimum_release_age.
+# grill-me only calls grilling, so both are needed.
+[skills.grill-me]
+source = "github:mattpocock/skills"
+path = "skills/productivity/grill-me"
+
+[skills.grilling]
+source = "github:mattpocock/skills"
+path = "skills/productivity/grilling"
 
 [env]
 CLAUDE_CONFIG_DIR = "{{env.HOME}}/.config/claude"
@@ -42,20 +66,8 @@ root = "agents/home"
 # the desktop app doesn't start through `fnox exec`, so it has none of them.
 # Enforced (servers added by hand are left alone), so edits here reach Claude.
 "~/.config/claude/.claude.json/mcp"          = { source = "claude/mcp.json", merge = true }
-# Own skills: one link in the shared dir, one in Claude's (its skills/ also holds synced/).
-"~/.agents/skills/pr-care"                   = { source = "skills/pr-care", mode = "symlink" }
-"~/.config/claude/skills/pr-care"            = { source = "skills/pr-care", mode = "symlink" }
 
-# Third-party skills (skills.sh), installed once into the shared dir and linked
-# into Claude's. Update with `npx skills@latest update -g`.
+# Fetch [skills] (and tools' skills: worktrunk, mise's own) then link them.
 [bootstrap.hooks.post-tools]
-run = '''
-claude_skills="${CLAUDE_CONFIG_DIR:-$HOME/.config/claude}/skills"
-mkdir -p "$claude_skills"
-# grill-me only calls grilling, so both are needed.
-for spec in mattpocock/skills:grill-me mattpocock/skills:grilling; do
-  name="${spec#*:}"
-  [ -d "$HOME/.agents/skills/$name" ] || npx --yes skills@latest add "${spec%%:*}" --skill="$name" -g -y </dev/null
-  ln -sfn "$HOME/.agents/skills/$name" "$claude_skills/$name"
-done
-'''
+description = "Sync agent skills into ~/.agents and Claude"
+run = "mise install --quiet && mise skills sync --global"

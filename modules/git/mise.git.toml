@@ -34,6 +34,7 @@ required = "Run `mise vars prompt` to set it"
 # exist, or `git config --global` (gh auth setup-git...) would write through the
 # ~/.config/git/config symlink into the repo.
 [bootstrap.hooks.post-dotfiles]
+description = "Create ~/.gitconfig for machine-local settings"
 run = '''
 [ -e ~/.gitconfig ] || echo "# Machine-local git config, read after ~/.config/git/config (wins)." > ~/.gitconfig
 '''

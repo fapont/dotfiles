@@ -11,4 +11,5 @@ root = "aerospace/home"
 # mise never launches what it installs: open it once so it finishes first-run
 # setup and registers its own login item (start-at-login).
 [bootstrap.hooks.post-packages]
+description = "Open AeroSpace once for first-run setup"
 run = 'pgrep -x AeroSpace >/dev/null 2>&1 || open -g -a AeroSpace 2>/dev/null || true'

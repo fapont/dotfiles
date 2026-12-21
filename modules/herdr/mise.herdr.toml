@@ -15,6 +15,7 @@ root = "herdr/home"
 # herdr skill, release-matched: regenerated from the installed binary on every
 # bootstrap, so it follows herdr updates.
 [bootstrap.hooks.post-tools]
+description = "Install herdr-core, regenerate the herdr skill"
 run = '''
 [ -x "$HOME/.local/bin/herdr-core" ] || curl -fsSL https://releases.herdr.dev/core/install.sh | sh
 command -v herdr >/dev/null || exit 0
