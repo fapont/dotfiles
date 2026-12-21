@@ -15,3 +15,9 @@ Prove the change with evidence observed in this session, the most direct one it 
 # After opening a pull request
 
 Take care of it with the `pr-care` skill (`~/.agents/skills/pr-care`): wait for the CI, fix what the change broke, read the Terraform Enterprise plans, tell me whether it is ready to merge. Never merge it.
+
+# Google Workspace CLI
+
+- Use `gws` for Google Workspace operations (Calendar, Drive, Gmail, Sheets, Docs, Slides, Tasks, Forms)
+- Always include `--sanitize "projects/doctolib-gws-cli/locations/europe-west4/templates/gws-filter"` on every gws API command
+- Use `gws schema <service.resource.method>` to discover available parameters

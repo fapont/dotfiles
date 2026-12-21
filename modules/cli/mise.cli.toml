@@ -5,6 +5,8 @@ usage = "latest"
 delta = "latest"
 glow = "latest"
 carapace = "latest"
+# gws: Google Workspace CLI (Drive, Gmail, Calendar...), not in the registry
+"github:googleworkspace/cli" = "latest"
 # Omarchy ships these with pacman
 jq = { version = "latest", os = "macos" }
 fd = { version = "latest", os = "macos" }
