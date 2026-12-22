@@ -33,6 +33,9 @@ prune = true
 [skills.pr-care]
 source = "path:~/.dotfiles/modules/agents/skills/pr-care"
 
+[skills.hub]
+source = "path:~/.dotfiles/modules/agents/skills/hub"
+
 # Third-party: fetched into mise's store, held at the commit first resolved,
 # moved by `mise upgrade` (so `mise run update`) after minimum_release_age.
 # grill-me only calls grilling, so both are needed.

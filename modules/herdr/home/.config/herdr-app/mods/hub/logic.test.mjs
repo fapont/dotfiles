@@ -130,7 +130,8 @@ test("routines: events from GitHub changes", async () => {
   const rs = [{ name: "fix", when: "on ci-failed" }, { name: "kube", when: "on ci-failed", repo: "kube" }, { name: "web", when: "on ci-failed", repo: ["web"] }, { name: "off", when: "on ci-failed", paused: true }];
   assert.deepEqual(routinesFor(rs, { event: "ci-failed", pr: a }).map((r) => r.name), ["fix", "kube"]);
   const line = withEvent("echo $HUB_PR_TITLE", { event: "ci-failed", pr: a });
-  assert.ok(line.startsWith("export HUB_EVENT='ci-failed' HUB_PR_URL='a' HUB_PR_REPO='kube' HUB_PR_NUMBER='1' HUB_PR_BRANCH='b' HUB_PR_TITLE='it'\\''s'; echo"));
+  assert.ok(line.startsWith("export HUB_EVENT='ci-failed' HUB_PR_URL='a' HUB_PR_REPO='kube' HUB_PR_NUMBER='1' HUB_PR_BRANCH='b' HUB_PR_TITLE='it'\\''s' HUB_PR_AGENT=''; echo"));
+  assert.ok(withEvent("x", { event: "ci-failed", pr: a, agent: "t7" }).includes("HUB_PR_AGENT='t7'"));
   assert.equal(withEvent("x", null), "x");
 });
 

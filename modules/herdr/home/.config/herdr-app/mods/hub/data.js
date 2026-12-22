@@ -1,6 +1,6 @@
 // Data and actions shared by every hub view. The rail copy (always shown) fetches and shares;
 // the other copies only read shared("hub.data") and the live herdr state.
-import { agents, terminals, spaces, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
+import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
 import { isTaskPr, withEvent } from "./logic.js";
 
 export const SHOWN = ["inbox", "spec", "ready", "in_progress", "review", "on_hold"];
@@ -69,6 +69,31 @@ export const ask = (address) => terminals().find((t) => t.address === address)?.
 // A task's agent: the first Claude in its space (legacy TUI tasks have none here).
 export const agentOf = (t) => t?.herdr && agents().find((a) => a.space === t.herdr && a.app === "claude-code");
 export const taskOfSpace = (space) => data()?.tasks.find((t) => t.herdr && t.herdr === space);
+// Each agent's git branch, from the folder its program works in (hc get → foreground.cwd): an agent started at a
+// bare repo's root works in a worktree its pane doesn't show. { address: branch }, read by the rail each refresh.
+export async function readAgentBranches() {
+  const out = {};
+  await Promise.all(agents().map(async (a) => {
+    const g = await sh("hc", ["get", a.address, "--json"]).catch(() => null);
+    let cwd = null;
+    try { const j = JSON.parse(g.stdout); cwd = j.foreground?.cwd ?? j.cwd; } catch {}
+    if (!cwd) return;
+    const b = await sh("git", ["-C", cwd, "branch", "--show-current"]).catch(() => null);
+    if (b?.code === 0 && b.stdout.trim()) out[a.address] = b.stdout.trim();
+  }));
+  return out;
+}
+
+// The agent on one of my PRs: its hub task's agent, else any agent working on the PR's branch (one that opened it,
+// with or without a hub task). It is the one to fix the PR when it breaks.
+export function agentForPr(pr, d = data()) {
+  const a = agentOf(d?.tasks?.find((t) => isTaskPr(t, pr)));
+  if (a) return a;
+  const branch = pr.branch?.toLowerCase();
+  if (!branch) return null;
+  const on = (x) => (d?.agentBranches?.[x.address] ?? panes().find((p) => p.terminal === x.address)?.branch)?.toLowerCase() === branch;
+  return agents().find(on) ?? null;
+}
 export const prsOf = (t, d = data()) => (t ? (d?.mine ?? []).filter((pr) => isTaskPr(t, pr)) : []);
 // When the agent's tab last changed state.
 export function changedAt(a) {

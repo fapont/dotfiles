@@ -11,7 +11,7 @@
 import { View } from "gpui-kit";
 import { agents, focused, setShared, shared, setBadge, notify, props, checking, window, nextCommand, layout, run, hc as hcRun } from "herdr";
 import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor } from "./logic.js";
-import { resolveBins, fetchData, data, needs, ask, agentOf, prsOf, say, hub, show, focusAgent, open, runRoutine, readRuns, recordRun, sh, KEEP_RUNS } from "./data.js";
+import { resolveBins, fetchData, data, needs, ask, agentOf, agentForPr, prsOf, say, hub, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, sh, KEEP_RUNS } from "./data.js";
 import { CI, REVIEW } from "./ui.js";
 import { side, centerPage, counts, find } from "./side.js";
 import { pages } from "./pages.js";
@@ -52,6 +52,7 @@ class Hub extends View {
     cx.spawn(async (cx) => {
       if (!shared("hub.bin")) await resolveBins().catch(() => {});
       const d = await fetchData();
+      d.agentBranches = await readAgentBranches().catch(() => ({}));
       // GitHub failed (a 502, offline): keep what it said last time rather than empty lists.
       const prev = data();
       if (d.gh === false && prev) Object.assign(d, { mine: prev.mine, merged: prev.merged, week: prev.week, reviews: prev.reviews });
@@ -70,7 +71,12 @@ class Hub extends View {
     try { prev = JSON.parse(localStorage.getItem("hub.events.prev") ?? "null"); } catch {}
     const pick = (pr) => ({ url: pr.url, repo: pr.repo, number: pr.number, branch: pr.branch, title: pr.title, ci: pr.ci, review: pr.review, isConflicting: pr.isConflicting, bot: pr.bot });
     const next = { mine: d.mine.map(pick), merged: d.merged.map(pick), reviews: d.reviews.map(pick) };
-    for (const ev of prEvents(prev, next)) for (const r of routinesFor(d.routines ?? [], ev)) runRoutine(r, ev);
+    for (const ev of prEvents(prev, next)) {
+      const rs = routinesFor(d.routines ?? [], ev);
+      // Only my own PRs have an agent on them; a review asked from me has none.
+      if (rs.length && ev.event !== "review-requested") ev.agent = agentForPr(ev.pr, d)?.address;
+      for (const r of rs) runRoutine(r, ev);
+    }
     try { localStorage.setItem("hub.events.prev", JSON.stringify(next)); } catch {}
   }
 
@@ -133,20 +139,18 @@ class Hub extends View {
     });
   }
 
-  // Tells each started task's agent about a PR that just broke, once per transition.
+  // Tells the agent on a PR of mine that it just broke (CI red, changes requested), once per transition: the
+  // agent of its hub task, else any agent on its branch (one that opened it). It fixes it with the pr-care skill.
   wake(d) {
     let prev = null;
     try { prev = JSON.parse(localStorage.getItem("hub.prs") ?? "null"); } catch {}
-    for (const t of d.tasks) {
-      const a = agentOf(t);
+    for (const pr of d.mine) {
+      const kind = breaks(prev, pr);
+      const text = kind && prActions([pr]).find(([label]) => label === kind)?.[1];
+      const a = text && agentForPr(pr, d);
       if (!a) continue;
-      for (const pr of d.mine.filter((pr) => isTaskPr(t, pr))) {
-        const kind = breaks(prev, pr);
-        const text = kind && prActions([pr]).find(([label]) => label === kind)?.[1];
-        if (!text) continue;
-        say(a.address, text);
-        notify({ title: `${t.id}: ${kind}`, body: `${pr.repo}#${pr.number}: ${t.id}'s agent is on it`, level: "warning", action: { name: "agent.focus", args: { terminal: a.address } } });
-      }
+      say(a.address, text);
+      notify({ title: `${pr.repo}#${pr.number}: ${kind}`, body: `${a.space_name}'s agent is on it`, level: "warning", action: { name: "agent.focus", args: { terminal: a.address } } });
     }
     try { localStorage.setItem("hub.prs", JSON.stringify(Object.fromEntries(d.mine.map((pr) => [pr.url, { ci: pr.ci, review: pr.review }])))); } catch {}
   }

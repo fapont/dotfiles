@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$HERDR_ENV\" = 1 ] || exit 0; herdr pane report-metadata \"$HERDR_PANE_ID\" --source user:claude-notify --agent claude --state-label blocked=\"$(jq -r .message)\" >/dev/null",
+            "command": "\"$HOME/.config/claude/hooks/herdr-turn.sh\" blocked",
             "timeout": 5
           }
         ]
@@ -18,8 +18,19 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq -e '.tool_input.command | test(\"gh pr create\")' >/dev/null || exit 0; echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"A pull request was just opened: take care of it with the pr-care skill.\"}}'",
+            "command": "jq -e '.tool_input.command | test(\"gh pr create\")' >/dev/null || exit 0; echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"A pull request was just opened: give its link and hand back. Inside the Herdr app (HC_TERMINAL_ID set) the hub watches it and wakes you if its CI turns red or changes are requested; outside Herdr, watch it with the pr-care skill.\"}}'",
             "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.config/claude/hooks/herdr-turn.sh\" stop",
+            "timeout": 10
           }
         ]
       }
