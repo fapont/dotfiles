@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq -e '.tool_input.command | test(\"gh pr create\")' >/dev/null || exit 0; echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"A pull request was just opened: give its link and hand back. Inside the Herdr app (HC_TERMINAL_ID set) the hub watches it and wakes you if its CI turns red or changes are requested; outside Herdr, watch it with the pr-care skill.\"}}'",
+            "command": "jq -e '.tool_input.command | test(\"gh pr create\")' >/dev/null || exit 0; echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"A pull request was just opened: give its link and hand back. Inside the Herdr app (HC_TERMINAL_ID set) the hub watches it and wakes you when its CI turns red, changes are requested or review comments arrive (fix them with the pr-care skill), and when its CI turns green on a draft (mark it ready yourself once the work is done); outside Herdr, watch it with the pr-care skill.\"}}'",
             "timeout": 5
           }
         ]
