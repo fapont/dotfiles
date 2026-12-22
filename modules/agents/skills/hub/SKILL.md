@@ -16,10 +16,10 @@ Tasks, briefs and hold notes live in `astern` (`astern --help`). Read and write 
 
 ```bash
 command -v astern >/dev/null || echo "astern is missing: run mise bootstrap"
-[ -f ~/.hub/tasks.yaml ] && comm -23 <(yq -r '.[].id' ~/.hub/tasks.yaml | sed 's/^[tT]-0*//' | sort) <(astern list --all --json | jq -r '.[].id' | sed 's/^t-0*//' | sort)
+held=$(astern list --all --json) && [ -f ~/.hub/tasks.yaml ] && comm -23 <(yq -r '.[].id' ~/.hub/tasks.yaml | sed 's/^[tT]-0*//' | sort) <(jq -r '.[].id' <<<"$held" | sed 's/^t-0*//' | sort) | sed 's/^/not imported: t-/'
 ```
 
-Anything printed → stop and tell me: install astern, or run `astern import ~/.hub` (ids listed). Capture nothing before the import: a new task could take the id of an old one. If I already ran it and it refused some records, show its errors and go on only once I say so. `~/.hub/tasks.yaml`, `briefs/` and `holds/` are the old store: never write them.
+Anything printed → stop and tell me: astern is missing or fails (its error), or run `astern import ~/.hub` (ids listed). Capture nothing before the import: a new task could take the id of an old one. If I already ran it and it refused some records, show its errors and go on only once I say so. `~/.hub/tasks.yaml`, `briefs/` and `holds/` are the old store: never write them.
 
 | To | Command |
 |---|---|
@@ -31,6 +31,8 @@ Anything printed → stop and tell me: install astern, or run `astern import ~/.
 | parent | `astern update <id> --parent <Jira key>` |
 | status | `astern move <id> captured\|ready\|in_progress\|concluded\|dropped` (`--reason '…'`, one line, with `dropped`) |
 | park, unpark | `astern hold <id> '<why, one line>' --note-file -` (an `in_progress` task only), `astern resume <id>` |
+
+Text from Jira, Slack or me never goes unquoted in a shell command: feed `--brief-file -` / `--note-file -` with a quoted heredoc (`<<'EOF'`), and single-quote titles, reasons and space names, writing an apostrophe inside as `'\''`.
 
 Fields of a task:
 
@@ -104,7 +106,11 @@ Never transition Jira tickets or remove Slack saved items during triage; tell me
    ```
 2. Create the space with the session in it, in one command (`argv` is not run by a shell: `zsh -lic` loads `wt`, `astern` and `fnox`):
    ```bash
-   out=$(herdr-app do space.new "$(jq -nc --arg n "<id> <title>" --arg f ~/Doctolib/<repo or nothing> --arg c '<command>' \
+   c=$(cat <<'EOF'
+   <command>
+   EOF
+   )
+   out=$(herdr-app do space.new "$(jq -nc --arg n '<id> <title>' --arg f ~/Doctolib/<repo or nothing> --arg c "$c" \
      '{name: $n, folder: $f, argv: ["zsh", "-lic", $c], focus: false}')")
    sp=$(jq -r .space <<<"$out"); term=$(jq -r .terminal <<<"$out")
    ```
@@ -146,9 +152,9 @@ Park a started task without losing where it was; do every step without asking, u
 ## `/hub resume <id>`
 
 1. Need a task on hold (`.on_hold` in `astern show <id> --json`). Show what it waits on; if the note says how to tell, check it (PR state, Slack thread) and say what you found, but resume anyway: I asked.
-2. Start it like `/hub start` step 2, with these differences: `folder` = the worktree from the note (gone → `/hub start`'s branch step without `--create`), no branch step, and `<claude>` is, after any `cd … &&`:
+2. If the brief's `## When done` section still says to edit `tasks.yaml`, replace it with `/hub start`'s. Then start it like `/hub start` step 2 (the command goes in the same quoted heredoc), with these differences: `folder` = the worktree from the note (gone → `/hub start`'s branch step without `--create`), no branch step, and `<claude>` is, after any `cd … &&`:
    `p="$(astern show <id> --json | jq -r '.brief, (.on_hold.note // empty)')" && astern resume <id> && astern exec <id> -- fnox exec -- claude "$p"$'\n\n''This task was on hold: the note above says where it stopped. First check whether what it waited on has happened and tell me, then go on with the next steps.'`
-   The command reads the note before it resumes: resuming removes it.
+   The command reads the note before it resumes: resuming removes it (if Claude then failed to start, `astern log <id>` still has it, in the `held` event).
 3. `astern update <id> --link session:herdr:<sp>`.
 
 ## `/hub drop <id> [why]`

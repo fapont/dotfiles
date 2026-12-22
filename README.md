@@ -13,6 +13,8 @@ Same steps on macOS and Omarchy, `<machine>` being a folder of [`machines/`](mac
 ```sh
 command -v mise || curl https://mise.run | sh   # Omarchy already ships mise
 export PATH="$HOME/.local/bin:$PATH"
+# astern is built from a private repo: skip it until this machine has its GitHub SSH key.
+export MISE_DISABLE_TOOLS=cargo:https://github.com/fapont/astern
 mise bootstrap --from https://github.com/fapont/dotfiles.git --from-dir ~/.dotfiles --config-dir machines/<machine> --yes --force-dotfiles --prompt-vars
 ```
 
@@ -23,6 +25,7 @@ bw login
 mise run restore-secrets     # fnox age key from Bitwarden
 mise run setup-obsidian      # Obsidian vault + LiveSync
 mise run setup-netbird       # join the NetBird mesh (SSO)
+unset MISE_DISABLE_TOOLS && mise bootstrap   # now builds astern
 ```
 
 `--config-dir` links `~/.config/mise` to `machines/<machine>/` (it must be
@@ -60,7 +63,7 @@ modules/<name>/           one tool or domain, self-contained
 | `git` | git, gh, worktrunk, lazygit, per-machine identities, `setup-github-ssh` |
 | `secrets` | fnox, age, Bitwarden, `restore-secrets` |
 | `agents` | Claude Code, AGENTS.md, settings fragments, MCP servers, ccstatusline |
-| `herdr` | herdr, its skill, `herdr-perso` |
+| `herdr` | herdr, its skill, `herdr-perso`, astern (the hub's task store) and the rust that builds it |
 | `nvim`, `ghostty`, `obsidian` | the app and its config |
 | `netbird` | NetBird CLI + root daemon, `setup-netbird` (joins mesh.fapont.xyz) |
 | `ovis` | Ovis (herdr plugin, phone client) on Omarchy, behind NPM at ovis.internal.fapont.xyz |
