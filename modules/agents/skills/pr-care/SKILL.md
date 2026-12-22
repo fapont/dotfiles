@@ -1,6 +1,6 @@
 ---
 name: pr-care
-description: "Fix a pull request when it breaks, and judge whether it is ready to merge. The Herdr hub watches my PRs and wakes the agent on a PR when its CI turns red or changes are requested: fix what my change broke, answer every review comment. Its pr-verdict routine judges a PR once green: Terraform Enterprise plans, merge gate, verdict. Use when told a PR's CI fails or changes were requested on it, when asked to fix, check, judge or take care of a PR, to read its Terraform plan, or to watch one now (outside Herdr)."
+description: "Fix a pull request when it breaks, and judge whether it is ready to merge. The Herdr hub watches my PRs and wakes the agent on a PR when its CI turns red, changes are requested or new review comments arrive: fix what my change broke, answer every review comment (after my go on the plan). Its pr-verdict routine judges a PR once green: Terraform Enterprise plans, merge gate, verdict. Use when told a PR's CI fails, changes were requested or it has unresolved review comments, when asked to fix, check, judge or take care of a PR, to read its Terraform plan, or to watch one now (outside Herdr)."
 argument-hint: "[pr-url|number]"
 ---
 
@@ -13,11 +13,16 @@ The PR is the argument, else the one of the current branch: `gh pr view --json u
 Not the agent that opened it. Once a PR is open, give its link and hand back: the Herdr hub watches every PR of mine
 (GitHub, every minute, as long as the PR is open) and:
 
-- **CI turns red, or changes are requested** → it wakes the agent on the PR (its hub task's agent, else any agent whose
-  terminal is on the PR's branch) with what broke: that agent fixes it with **1. Fix** below. With no agent on the PR, the
-  `ci-watcher` routine only explains what broke.
+- **CI turns red, changes are requested, or new review comments arrive** (people, or the review bot that comments every PR
+  and whose threads must all be resolved before merging) → it wakes the agent on the PR (its hub task's agent, else any
+  agent working on the PR's branch) with what happened: that agent handles it with **1. Fix** below. With no agent on the
+  PR, the `ci-watcher` routine only explains a red CI.
 - **CI turns green** (Terraform Enterprise plans included) → the `pr-verdict` routine judges it with **2. Verdict**,
   read-only, and shows the verdict in Herdr (toast and Routines page).
+
+The review bot only reviews PRs ready for review, as a CI job: a draft gets no review comments. The usual flow is to
+iterate as a draft until the CI is green, then mark it ready; the bot's job then runs within the CI the hub watches, and
+its comments, if any, wake the agent on the PR.
 
 Watch a PR yourself only when asked to ("watch it now", "babysit it"), or outside the Herdr app (`HC_TERMINAL_ID` unset), where
 nothing else will:
@@ -29,12 +34,19 @@ gh pr checks "$PR" --watch --fail-fast -i 30; echo "exit=$?"   # Claude: run_in_
 
 `exit=0` all green → 2. `exit=1` a check failed → 1. The Terraform Enterprise statuses are checks too, so this waits for the plans.
 
-## 1. Fix: CI red, or review findings
+## 1. Fix: CI red, or review comments
 
 1. What failed: `gh pr checks "$PR" --json name,state,link -q '.[] | select(.state == "FAILURE")'`.
    - GitHub Actions (`…/actions/runs/<run>/job/<job>`): `gh run view <run> --job <job> --log-failed | tail -n 200`.
    - Terraform Enterprise: `tfe-plans` prints the `ERROR` lines of the failed plans.
-   - Review threads and comments (people, Lens and other bots): `gh pr view "$PR" --comments` and the unresolved threads.
+   - A check with no log, like the review bot's "Open important findings": red while its threads are open. It is not a
+     CI failure to debug: handle those threads (3), the check turns green once they are resolved.
+   - Review threads and comments (people, Lens and other bots): `gh pr view "$PR" --comments` and every unresolved thread,
+     with its id, path, line and comments:
+     ```bash
+     set -- $(echo "$PR" | awk -F/ '{print $4, $5, $7}')   # owner repo number
+     gh api graphql -F o="$1" -F r="$2" -F n="$3" -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved path line comments(first:20){nodes{author{login} body}}}}}}}'        --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)'
+     ```
 2. Check each failure and each finding against the code before changing anything; a bot can be wrong.
    - Caused by my change, or a real finding → the smallest fix (prefer deleting or narrowing code), proved locally, commit, push.
    - Flaky or infra (timeout, runner lost, unrelated test) → `gh run rerun <run> --failed` once.
@@ -44,6 +56,11 @@ gh pr checks "$PR" --watch --fail-fast -i 30; echo "exit=$?"   # Claude: run_in_
    - Declined: reply with the reason, then resolve the thread.
    - Can't resolve it (a comment that is not a thread, a thread I'm not allowed to resolve, a question for me): reply anyway and list it in the report.
    Resolve with `gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -f id=<thread id>`.
+
+   **My go first, for review comments**: before pushing a fix for a comment, posting a reply or resolving a thread, show me
+   the plan, one line per unresolved thread (`path:line`, who, the gist, then **fix**: what you'll change / **decline**:
+   why / **ask**: what you need from me), and ask once with AskUserQuestion: "Go with this plan (Recommended)" or "Change
+   it". Then do it all, and say what was done. (A red CI with no comment involved needs no go: fix it.)
 4. Keep the PR the size its goal needs: review loops grow a PR one cheap-looking fix at a time.
 5. After pushing, hand back: the hub wakes you again if the CI is still red, and `pr-verdict` judges it once green. Stop after
    3 rounds on the same PR, or when the fix is outside the change (someone else's code, a product decision): **⛔ blocked**, say what you'd do.

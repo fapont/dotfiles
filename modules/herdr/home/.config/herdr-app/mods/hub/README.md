@@ -51,7 +51,7 @@ Commands that run on their own while Herdr is open, declared in `~/.hub/routines
 | `manual` | only with ▷ Run |
 | `every 30m`, `every 2h` | at that interval |
 | `daily 09:00`, `weekdays 09:00`, `mon,thu 14:00` | at that local time |
-| `on ci-failed`, `on ci-passed`, `on changes-requested`, `on approved`, `on conflict`, `on merged` | when one of my open PRs changes so |
+| `on ci-failed`, `on ci-passed`, `on changes-requested`, `on review-comments`, `on approved`, `on conflict`, `on merged` | when one of my open PRs changes so (`review-comments`: more unresolved review threads than before) |
 | `on review-requested` | when a human asks my review on a new PR |
 
 - `run` is any shell command, run with `zsh -lic`: a script, `claude -p "…"`, `codex exec "…"`, `git pull`…
@@ -82,7 +82,7 @@ Commands that run on their own while Herdr is open, declared in `~/.hub/routines
 
 ## Behind the scenes
 
-- **PR watch**: when one of my PRs breaks (CI turns red, changes requested), the agent on it — its hub task's agent, else any agent whose terminal is on the PR's branch — is told to fix it with the `pr-care` skill, and a toast says so. Agents don't wait for their PR's CI: the hub does, for every PR, as long as it is open.
+- **PR watch**: when one of my PRs breaks (CI turns red, changes requested, new unresolved review comments — people or the review bot), the agent on it — its hub task's agent, else any agent whose terminal is on the PR's branch — is told to fix it with the `pr-care` skill, and a toast says so. Agents don't wait for their PR's CI: the hub does, for every PR, as long as it is open.
 - **Recap**: back on a task's space after 15 min away, a toast sums up what its agent and PRs did.
 - **Links**: ⌘-click on a Jira or GitHub PR link in a terminal goes to the agent of the hub task it belongs to (else the browser).
 - **Hub session**: `/hub …` commands go to the Claude of the space named `hub`, started if none.

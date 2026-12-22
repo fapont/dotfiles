@@ -142,3 +142,17 @@ test("routines: output kind and shell quoting", async () => {
   assert.ok(!looksMarkdown("routine ran at 10:00\nfatal: unable to access github.com"));
   assert.equal(shq("it's"), `'it'\\''s'`);
 });
+
+test("review comments: state, wake and event", async () => {
+  const { prState, breaks, prEvents, prActions, parseWhen } = await import("./logic.js");
+  const p = { url: "a", repo: "kube", number: 1, title: "x", branch: "b", ci: "SUCCESS", review: "REVIEW_REQUIRED" };
+  assert.deepEqual(prState({ ...p, threads: 2 }), ["Blocked: 2 open comments", "blocked", "Address comments"]);
+  assert.equal(prState({ ...p, threads: 0 })[0], "Waiting for review");
+  assert.equal(breaks({ a: { ci: "SUCCESS", threads: 0 } }, { ...p, threads: 1 }), "Address comments");
+  assert.equal(breaks({ a: { ci: "SUCCESS" } }, { ...p, threads: 3 }), null, "count unknown before: no wake");
+  assert.equal(breaks({ a: { ci: "SUCCESS", threads: 2 } }, { ...p, threads: 1 }), null, "a comment resolved: no wake");
+  assert.deepEqual(prEvents({ mine: [{ ...p, threads: 0 }] }, { mine: [{ ...p, threads: 1 }] }).map((e) => e.event), ["review-comments"]);
+  assert.deepEqual(prEvents({ mine: [p] }, { mine: [{ ...p, threads: 1 }] }), []);
+  assert.ok(prActions([{ ...p, threads: 1 }]).find(([l]) => l === "Address comments")[1].includes("get my go"));
+  assert.deepEqual(parseWhen("on review-comments"), { on: "review-comments" });
+});
