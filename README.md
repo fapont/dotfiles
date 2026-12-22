@@ -20,7 +20,7 @@ mise bootstrap --from https://github.com/fapont/dotfiles.git --from-dir ~/.dotfi
 
 ```sh
 cd ~/.dotfiles
-mise run setup-github-ssh    # SSH key for GitHub auth + commit signing
+mise run --skip-tools setup-github-ssh    # SSH key for GitHub auth + commit signing
 bw login
 mise run restore-secrets     # fnox age key from Bitwarden
 mise run setup-obsidian      # Obsidian vault + LiveSync
