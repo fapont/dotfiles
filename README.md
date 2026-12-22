@@ -156,7 +156,7 @@ Not scriptable: grant in **System Settings > Privacy & Security**, then restart 
 
 - **Accessibility**: AeroSpace, Ice, Raycast, Vorssaint.
 - **Screen Recording**: Raycast, Ice (again after each update), Vorssaint.
-- **Vorssaint settings**: import `modules/macos/home/.config/vorssaint/settings.plist` by hand.
+- **Vorssaint settings**: Vorssaint reloads `~/.config/vorssaint/settings.plist` (symlink into this repo) at every launch and never writes back: change settings in that file, not in the app UI.
 - **Login items**: Ice is added by bootstrap; AeroSpace, Raycast and Bitwarden
   handle it themselves; Brave by hand.
 

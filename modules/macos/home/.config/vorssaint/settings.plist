@@ -356,7 +356,7 @@
 		<key>focusFollowsMouseDelayMilliseconds</key>
 		<integer>250</integer>
 		<key>focusFollowsMouseEnabled</key>
-		<true/>
+		<false/>
 		<key>focusFollowsMouseExceptions</key>
 		<array/>
 		<key>focusFollowsMouseRaise</key>
@@ -700,7 +700,7 @@
 		<key>monitorSysUptime</key>
 		<true/>
 		<key>mouseAccelerationDisabled</key>
-		<true/>
+		<false/>
 		<key>mouseButtonExceptions</key>
 		<array/>
 		<key>mouseButtonShortcuts</key>

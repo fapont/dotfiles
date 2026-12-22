@@ -26,6 +26,7 @@ export function prState(pr) {
   if (failing(pr.ci)) return ["Blocked: CI is failing", "blocked", "Fix CI"];
   if (pr.isConflicting) return ["Blocked: conflicts", "blocked", "Resolve conflicts"];
   if (pr.review === "CHANGES_REQUESTED") return ["Blocked: changes requested", "blocked", "Address review"];
+  if (pr.threads > 0) return [`Blocked: ${pr.threads} open comment${pr.threads > 1 ? "s" : ""}`, "blocked", "Address comments"];
   if (pr.ci === "PENDING" || pr.ci === "EXPECTED") return ["Waiting on checks", "working", null];
   if (pr.isDraft) return pr.ci === "SUCCESS" ? ["Draft · checks pass", "muted", "Mark ready"] : ["Draft", "muted", null];
   if (pr.review === "APPROVED") return ["Ready to merge", "done", "Merge"];
@@ -39,16 +40,19 @@ export function prActions(prs) {
     ["Fix CI", list((pr) => failing(pr.ci)), "CI fails on {}: take care of it with the pr-care skill (what failed, fix what your change broke and push, or rerun once if flaky). Say what it was."],
     ["Resolve conflicts", list((pr) => pr.isConflicting), "{} conflicts with its base branch: merge the base in, resolve the conflicts, run the tests and push."],
     ["Address review", list((pr) => pr.review === "CHANGES_REQUESTED"), "Changes were requested on {}: take care of it with the pr-care skill (answer every review comment, fix or decline with the reason, push), and tell me what you did not change and why."],
+    ["Address comments", list((pr) => pr.threads > 0), "{} has unresolved review comments (people or the review bot), which block the merge: take care of them with the pr-care skill. Show me your plan for each one and get my go before pushing or posting anything."],
     ["Mark ready", list((pr) => pr.isDraft && pr.ci === "SUCCESS"), 'CI is green on draft {}: apply your "When done" rule (acceptance criteria, self-review), then mark it ready, or tell me what is missing.'],
   ].filter(([, l]) => l).map(([label, l, text]) => [label, text.replace("{}", l)]);
 }
 
-// PR transitions worth waking the agent for: CI went red, or a review asked for changes.
+// PR transitions worth waking the agent for: CI went red, a review asked for changes, or new unresolved review
+// comments (unknown before → no transition, so a first fetch wakes nobody).
 export function breaks(prev, pr) {
   const was = prev?.[pr.url];
   if (!was) return null;
   if (failing(pr.ci) && !failing(was.ci)) return "Fix CI";
   if (pr.review === "CHANGES_REQUESTED" && was.review !== "CHANGES_REQUESTED") return "Address review";
+  if (was.threads !== undefined && pr.threads > was.threads) return "Address comments";
   return null;
 }
 
@@ -159,7 +163,7 @@ export function checkSummary(checks) {
 // ---- Routines: when they run ----
 // `when`: "manual", "every 30m" / "every 2h", "daily 09:00", "weekdays 09:00", "mon,thu 14:00", "on <event>".
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-export const EVENTS = ["ci-failed", "ci-passed", "changes-requested", "approved", "conflict", "merged", "review-requested"];
+export const EVENTS = ["ci-failed", "ci-passed", "changes-requested", "review-comments", "approved", "conflict", "merged", "review-requested"];
 export function parseWhen(when) {
   const s = String(when ?? "manual").trim().toLowerCase();
   if (s === "manual") return { manual: true };
@@ -198,6 +202,7 @@ export function prEvents(prev, next) {
     if (failing(pr.ci) && !failing(w.ci)) out.push({ event: "ci-failed", pr });
     if (pr.ci === "SUCCESS" && w.ci !== "SUCCESS") out.push({ event: "ci-passed", pr });
     if (pr.review === "CHANGES_REQUESTED" && w.review !== "CHANGES_REQUESTED") out.push({ event: "changes-requested", pr });
+    if (w.threads !== undefined && pr.threads > w.threads) out.push({ event: "review-comments", pr });
     if (pr.review === "APPROVED" && w.review !== "APPROVED") out.push({ event: "approved", pr });
     if (pr.isConflicting && !w.isConflicting) out.push({ event: "conflict", pr });
   }

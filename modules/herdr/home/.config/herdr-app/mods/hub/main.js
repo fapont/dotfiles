@@ -69,7 +69,7 @@ class Hub extends View {
     if (!d.gh) return;
     let prev = null;
     try { prev = JSON.parse(localStorage.getItem("hub.events.prev") ?? "null"); } catch {}
-    const pick = (pr) => ({ url: pr.url, repo: pr.repo, number: pr.number, branch: pr.branch, title: pr.title, ci: pr.ci, review: pr.review, isConflicting: pr.isConflicting, bot: pr.bot });
+    const pick = (pr) => ({ url: pr.url, repo: pr.repo, number: pr.number, branch: pr.branch, title: pr.title, ci: pr.ci, review: pr.review, isConflicting: pr.isConflicting, threads: pr.threads, bot: pr.bot });
     const next = { mine: d.mine.map(pick), merged: d.merged.map(pick), reviews: d.reviews.map(pick) };
     for (const ev of prEvents(prev, next)) {
       const rs = routinesFor(d.routines ?? [], ev);
@@ -139,7 +139,7 @@ class Hub extends View {
     });
   }
 
-  // Tells the agent on a PR of mine that it just broke (CI red, changes requested), once per transition: the
+  // Tells the agent on a PR of mine that it just broke (CI red, changes requested, new review comments), once per transition: the
   // agent of its hub task, else any agent on its branch (one that opened it). It fixes it with the pr-care skill.
   wake(d) {
     let prev = null;
@@ -152,7 +152,7 @@ class Hub extends View {
       say(a.address, text);
       notify({ title: `${pr.repo}#${pr.number}: ${kind}`, body: `${a.space_name}'s agent is on it`, level: "warning", action: { name: "agent.focus", args: { terminal: a.address } } });
     }
-    try { localStorage.setItem("hub.prs", JSON.stringify(Object.fromEntries(d.mine.map((pr) => [pr.url, { ci: pr.ci, review: pr.review }])))); } catch {}
+    try { localStorage.setItem("hub.prs", JSON.stringify(Object.fromEntries(d.mine.map((pr) => [pr.url, { ci: pr.ci, review: pr.review, threads: pr.threads }])))); } catch {}
   }
 
   command(c) {

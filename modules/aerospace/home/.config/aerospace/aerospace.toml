@@ -10,6 +10,14 @@ after-startup-command = [
 # Start AeroSpace at login
 start-at-login = true
 
+# macOS native tabs (0.22.0+, experimental): https://github.com/nikitabobko/AeroSpace/issues/68
+# Needs an AeroSpace restart, not just reload-config.
+experimental-native-tabs = true
+
+# Focus the window under the mouse (0.22.0+). Vorssaint's own version is off
+# (vorssaint/settings.plist): only one of the two should run.
+focus-follows-mouse.enabled = true
+
 
 # Normalizations. See: https://nikitabobko.github.io/AeroSpace/guide#normalization
 enable-normalization-flatten-containers                         = true

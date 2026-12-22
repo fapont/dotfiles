@@ -44,7 +44,7 @@ Create it on first use: `mkdir -p ~/.hub/briefs && chmod 700 ~/.hub`. Edit `task
 
 `spec` = kept but too vague to start: needs a written spec (goal, context, acceptance criteria) before `ready`. `on_hold` = started, then parked for days on someone or something outside my reach: its session is closed, its handoff waits in `holds/`.
 
-Two boards draw this file, the agents and the PRs live; keep the fields above stable for them: the Herdr app's `hub` layout (mod `modules/herdr/home/.config/herdr-app/mods/hub`, whose buttons send `/hub …` to the Claude of the space named `hub`) and the Claude Code `hub-board` mod (`/hub-board`, `modules/agents/mods/`, which also sees legacy TUI tasks).
+The Herdr app's `hub` layout draws this file, the agents and the PRs live (mod `modules/herdr/home/.config/herdr-app/mods/hub`, whose buttons send `/hub …` to the Claude of the space named `hub`): keep the fields above stable for it.
 
 The file stores references, not copies: Jira status, PRs and agent state are always read live. Briefs summarize; never copy secrets, tokens or patient data into `~/.hub`.
 
