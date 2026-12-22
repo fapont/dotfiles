@@ -55,7 +55,8 @@ Commands that run on their own while Herdr is open, declared in `~/.hub/routines
 | `on review-requested` | when a human asks my review on a new PR |
 
 - `run` is any shell command, run with `zsh -lic`: a script, `claude -p "…"`, `codex exec "…"`, `git pull`…
-  An event run gets `$HUB_EVENT $HUB_PR_URL $HUB_PR_REPO $HUB_PR_NUMBER $HUB_PR_BRANCH $HUB_PR_TITLE` (quoted: a PR title can't inject commands).
+  An event run gets `$HUB_EVENT $HUB_PR_URL $HUB_PR_REPO $HUB_PR_NUMBER $HUB_PR_BRANCH $HUB_PR_TITLE` (quoted: a PR title can't inject commands),
+  and `$HUB_PR_AGENT`: the agent on that PR, which the hub already woke to fix it (empty when none), so a routine can step aside.
 - The rail checks every 30 s. A slot missed while Herdr was closed runs once when it opens again; a new routine counts from when it is added.
   Events come from the GitHub fetch (every minute), compared with the previous one (kept across restarts); nothing fires when GitHub did not answer.
 - A scheduled or manual routine never runs twice at once; event runs may overlap (one per PR).
@@ -81,7 +82,7 @@ Commands that run on their own while Herdr is open, declared in `~/.hub/routines
 
 ## Behind the scenes
 
-- **PR watch**: when a task's PR breaks (CI turns red, changes requested), its agent is told what to do and a toast says so.
+- **PR watch**: when one of my PRs breaks (CI turns red, changes requested), the agent on it — its hub task's agent, else any agent whose terminal is on the PR's branch — is told to fix it with the `pr-care` skill, and a toast says so. Agents don't wait for their PR's CI: the hub does, for every PR, as long as it is open.
 - **Recap**: back on a task's space after 15 min away, a toast sums up what its agent and PRs did.
 - **Links**: ⌘-click on a Jira or GitHub PR link in a terminal goes to the agent of the hub task it belongs to (else the browser).
 - **Hub session**: `/hub …` commands go to the Claude of the space named `hub`, started if none.

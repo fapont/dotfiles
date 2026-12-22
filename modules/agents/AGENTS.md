@@ -14,7 +14,7 @@ Prove the change with evidence observed in this session, the most direct one it 
 
 # After opening a pull request
 
-Take care of it with the `pr-care` skill (`~/.agents/skills/pr-care`): wait for the CI, fix what the change broke, read the Terraform Enterprise plans, tell me whether it is ready to merge. Never merge it.
+Give its link and hand back: don't wait for its CI. The Herdr hub watches every PR of mine: it wakes the agent on the PR when its CI turns red or changes are requested, and its `pr-verdict` routine reads the Terraform Enterprise plans and tells me whether it is ready to merge. When woken about a PR, fix it with the `pr-care` skill (`~/.agents/skills/pr-care`). Outside the Herdr app (`HC_TERMINAL_ID` unset) nothing watches it: watch it yourself with `pr-care`. Never merge it.
 
 # Google Workspace CLI
 

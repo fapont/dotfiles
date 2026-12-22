@@ -36,9 +36,9 @@ export function prState(pr) {
 export function prActions(prs) {
   const list = (pick) => prs.filter(pick).map((pr) => `${pr.repo}#${pr.number} (${pr.url})`).join(", ");
   return [
-    ["Fix CI", list((pr) => failing(pr.ci)), "CI fails on {}: read the failed checks (gh pr checks, then the job logs), fix the cause and push. Say what it was."],
+    ["Fix CI", list((pr) => failing(pr.ci)), "CI fails on {}: take care of it with the pr-care skill (what failed, fix what your change broke and push, or rerun once if flaky). Say what it was."],
     ["Resolve conflicts", list((pr) => pr.isConflicting), "{} conflicts with its base branch: merge the base in, resolve the conflicts, run the tests and push."],
-    ["Address review", list((pr) => pr.review === "CHANGES_REQUESTED"), "Changes were requested on {}: read every review comment, fix or answer each one, push, and tell me what you did not change and why."],
+    ["Address review", list((pr) => pr.review === "CHANGES_REQUESTED"), "Changes were requested on {}: take care of it with the pr-care skill (answer every review comment, fix or decline with the reason, push), and tell me what you did not change and why."],
     ["Mark ready", list((pr) => pr.isDraft && pr.ci === "SUCCESS"), 'CI is green on draft {}: apply your "When done" rule (acceptance criteria, self-review), then mark it ready, or tell me what is missing.'],
   ].filter(([, l]) => l).map(([label, l, text]) => [label, text.replace("{}", l)]);
 }
@@ -224,6 +224,7 @@ export const looksMarkdown = (text) => /^(#{1,6} |[-*] |\d+\. |```|\|.*\|)/m.tes
 export function withEvent(run, ev) {
   if (!ev) return run;
   const q = shq;
-  const env = { HUB_EVENT: ev.event, HUB_PR_URL: ev.pr.url, HUB_PR_REPO: ev.pr.repo, HUB_PR_NUMBER: ev.pr.number, HUB_PR_BRANCH: ev.pr.branch, HUB_PR_TITLE: ev.pr.title };
+  const env = { HUB_EVENT: ev.event, HUB_PR_URL: ev.pr.url, HUB_PR_REPO: ev.pr.repo, HUB_PR_NUMBER: ev.pr.number, HUB_PR_BRANCH: ev.pr.branch, HUB_PR_TITLE: ev.pr.title,
+    HUB_PR_AGENT: ev.agent ?? "" };
   return `export ${Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" ")}; ${run}`;
 }
