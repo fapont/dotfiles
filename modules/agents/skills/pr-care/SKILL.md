@@ -17,12 +17,15 @@ Not the agent that opened it. Once a PR is open, give its link and hand back: th
   and whose threads must all be resolved before merging) → it wakes the agent on the PR (its hub task's agent, else any
   agent working on the PR's branch) with what happened: that agent handles it with **1. Fix** below. With no agent on the
   PR, the `ci-watcher` routine only explains a red CI.
-- **CI turns green** (Terraform Enterprise plans included) → the `pr-verdict` routine judges it with **2. Verdict**,
-  read-only, and shows the verdict in Herdr (toast and Routines page).
+- **CI turns green on a draft** → it wakes the agent on the PR: if the work is done (acceptance criteria met, your own
+  diff reviewed, no open question), mark it ready yourself (`gh pr ready`), which starts the review bot; else say what is
+  missing.
+- **CI turns green on a PR ready for review** (Terraform Enterprise plans and the review bot's job included) → the
+  `pr-verdict` routine judges it with **2. Verdict**, read-only, and shows the verdict in Herdr (toast and Routines page).
 
-The review bot only reviews PRs ready for review, as a CI job: a draft gets no review comments. The usual flow is to
-iterate as a draft until the CI is green, then mark it ready; the bot's job then runs within the CI the hub watches, and
-its comments, if any, wake the agent on the PR.
+The review bot only reviews PRs ready for review, as a CI job: a draft gets no review comments. The flow: iterate as a
+draft until the CI is green, then the agent marks it ready itself; the bot's job then runs within the CI the hub watches,
+and its comments, if any, wake the agent on the PR.
 
 Watch a PR yourself only when asked to ("watch it now", "babysit it"), or outside the Herdr app (`HC_TERMINAL_ID` unset), where
 nothing else will:
@@ -109,7 +112,8 @@ PR link, final head, verdict, how the change was proved, TF summary, decisions t
 
 ## Rules
 
-- Never merge, never approve, never mark ready for review, never enable auto-merge: that's mine.
+- Never merge, never approve, never enable auto-merge: that's mine. Marking a draft ready is the agent's, once its CI is
+  green and the work done.
 - Push only to the PR's own branch; force only with `--force-with-lease`.
 - Logs and plans can hold secrets (sensitive values TFE didn't mask, tokens in logs) and personal data (emails in IAM bindings): never quote them back, never copy them anywhere, never put them in a comment. Resource addresses and counts only.
 - `tfe-plans` needs `TF_TOKEN` (from fnox); never print it or put it in a URL.

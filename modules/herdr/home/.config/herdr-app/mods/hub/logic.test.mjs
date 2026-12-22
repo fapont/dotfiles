@@ -155,4 +155,9 @@ test("review comments: state, wake and event", async () => {
   assert.deepEqual(prEvents({ mine: [p] }, { mine: [{ ...p, threads: 1 }] }), []);
   assert.ok(prActions([{ ...p, threads: 1 }]).find(([l]) => l === "Address comments")[1].includes("get my go"));
   assert.deepEqual(parseWhen("on review-comments"), { on: "review-comments" });
+  // A draft whose CI turns green: its agent marks it ready; once only, and not for a ready PR.
+  assert.equal(breaks({ a: { ci: "PENDING", threads: 0 } }, { ...p, isDraft: true, threads: 0 }), "Mark ready");
+  assert.equal(breaks({ a: { ci: "SUCCESS", threads: 0 } }, { ...p, isDraft: true, threads: 0 }), null);
+  assert.equal(breaks({ a: { ci: "PENDING", threads: 0 } }, { ...p, threads: 0 }), null);
+  assert.ok(prActions([{ ...p, isDraft: true }]).find(([l]) => l === "Mark ready")[1].includes("gh pr ready"));
 });

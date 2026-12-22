@@ -139,7 +139,8 @@ class Hub extends View {
     });
   }
 
-  // Tells the agent on a PR of mine that it just broke (CI red, changes requested, new review comments), once per transition: the
+  // Tells the agent on a PR of mine what it needs, once per transition: CI red, changes requested, new review comments
+  // (fix them), or CI green on a draft (mark it ready). To the
   // agent of its hub task, else any agent on its branch (one that opened it). It fixes it with the pr-care skill.
   wake(d) {
     let prev = null;
