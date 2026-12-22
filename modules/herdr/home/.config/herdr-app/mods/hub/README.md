@@ -82,7 +82,7 @@ Commands that run on their own while Herdr is open, declared in `~/.hub/routines
 
 ## Behind the scenes
 
-- **PR watch**: when one of my PRs breaks (CI turns red, changes requested, new unresolved review comments — people or the review bot), the agent on it — its hub task's agent, else any agent whose terminal is on the PR's branch — is told to fix it with the `pr-care` skill, and a toast says so. Agents don't wait for their PR's CI: the hub does, for every PR, as long as it is open.
+- **PR watch**: when one of my PRs breaks (CI turns red, changes requested, new unresolved review comments — people or the review bot), or its CI turns green while it is a draft (to mark it ready), the agent on it — its hub task's agent, else any agent whose terminal is on the PR's branch — is told to fix it with the `pr-care` skill, and a toast says so. Agents don't wait for their PR's CI: the hub does, for every PR, as long as it is open.
 - **Recap**: back on a task's space after 15 min away, a toast sums up what its agent and PRs did.
 - **Links**: ⌘-click on a Jira or GitHub PR link in a terminal goes to the agent of the hub task it belongs to (else the browser).
 - **Hub session**: `/hub …` commands go to the Claude of the space named `hub`, started if none.

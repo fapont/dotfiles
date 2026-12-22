@@ -41,18 +41,19 @@ export function prActions(prs) {
     ["Resolve conflicts", list((pr) => pr.isConflicting), "{} conflicts with its base branch: merge the base in, resolve the conflicts, run the tests and push."],
     ["Address review", list((pr) => pr.review === "CHANGES_REQUESTED"), "Changes were requested on {}: take care of it with the pr-care skill (answer every review comment, fix or decline with the reason, push), and tell me what you did not change and why."],
     ["Address comments", list((pr) => pr.threads > 0), "{} has unresolved review comments (people or the review bot), which block the merge: take care of them with the pr-care skill. Show me your plan for each one and get my go before pushing or posting anything."],
-    ["Mark ready", list((pr) => pr.isDraft && pr.ci === "SUCCESS"), 'CI is green on draft {}: apply your "When done" rule (acceptance criteria, self-review), then mark it ready, or tell me what is missing.'],
+    ["Mark ready", list((pr) => pr.isDraft && pr.ci === "SUCCESS"), "CI is green on draft {}: if the work is done (acceptance criteria met, your own diff reviewed, no open question), mark it ready for review yourself (gh pr ready): the review bot then runs as a CI job. Otherwise tell me what is missing."],
   ].filter(([, l]) => l).map(([label, l, text]) => [label, text.replace("{}", l)]);
 }
 
-// PR transitions worth waking the agent for: CI went red, a review asked for changes, or new unresolved review
-// comments (unknown before → no transition, so a first fetch wakes nobody).
+// PR transitions worth waking the agent for: CI went red, a review asked for changes, new unresolved review
+// comments (unknown before → no transition, so a first fetch wakes nobody), or CI went green on a draft (mark it ready).
 export function breaks(prev, pr) {
   const was = prev?.[pr.url];
   if (!was) return null;
   if (failing(pr.ci) && !failing(was.ci)) return "Fix CI";
   if (pr.review === "CHANGES_REQUESTED" && was.review !== "CHANGES_REQUESTED") return "Address review";
   if (was.threads !== undefined && pr.threads > was.threads) return "Address comments";
+  if (pr.isDraft && pr.ci === "SUCCESS" && was.ci !== "SUCCESS") return "Mark ready";
   return null;
 }
 
