@@ -30,6 +30,8 @@ test("actions, states and breaks", () => {
   assert.equal(prState(pr({ ci: "SUCCESS", review: "APPROVED" }))[2], "Merge");
   assert.equal(prState(pr({ ci: "SUCCESS", review: "APPROVED", isDraft: true }))[2], "Mark ready");
   assert.equal(prState(pr({ ci: "PENDING" }))[0], "Waiting on checks");
+  assert.deepEqual(prState(pr({ ci: "PENDING", review: "APPROVED", queue: { position: 1, state: "AWAITING_CHECKS" } })), ["In merge queue · 1 (next)", "working", null]);
+  assert.equal(prState(pr({ ci: "SUCCESS", queue: { position: 3, state: "UNMERGEABLE" } }))[0], "Blocked: fails in merge queue");
   assert.equal(breaks(null, red), null, "first sight is not a transition");
   assert.equal(breaks({ u1: { ci: "PENDING" } }, red), "Fix CI");
   assert.equal(breaks({ u1: { ci: "FAILURE" } }, red), null, "once per transition");

@@ -25,7 +25,7 @@ async function json(cmd, args) {
 const PR = `number title url isDraft headRefName updatedAt additions deletions repository { nameWithOwner }`;
 const query = (weekAgo) => `{
   open: search(query: "is:pr is:open author:@me archived:false", type: ISSUE, first: 100) { nodes { ... on PullRequest { ${PR}
-    reviewDecision mergeable commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewThreads(first: 100) { nodes { isResolved } } } } }
+    reviewDecision mergeable mergeQueueEntry { position state } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewThreads(first: 100) { nodes { isResolved } } } } }
   merged: search(query: "is:pr is:merged author:@me sort:updated-desc", type: ISSUE, first: 60) { nodes { ... on PullRequest { ${PR} mergedAt } } }
   week: search(query: "is:pr is:merged author:@me merged:>=${weekAgo}", type: ISSUE, first: 1) { issueCount }
   reviews: search(query: "is:pr is:open review-requested:@me archived:false sort:updated-desc", type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PR}
@@ -53,7 +53,8 @@ export async function fetchData() {
     mine: (g?.open.nodes ?? []).map((pr) => ({ ...base(pr), ci: pr.commits.nodes[0]?.commit.statusCheckRollup?.state,
       review: pr.reviewDecision ?? undefined, isConflicting: pr.mergeable === "CONFLICTING",
       // Unresolved review threads (people, the review bot): they block the merge until resolved.
-      threads: (pr.reviewThreads?.nodes ?? []).filter((t) => !t.isResolved).length })),
+      threads: (pr.reviewThreads?.nodes ?? []).filter((t) => !t.isResolved).length,
+      queue: pr.mergeQueueEntry ?? undefined })),
     merged: (g?.merged.nodes ?? []).map((pr) => ({ ...base(pr), mergedAt: Date.parse(pr.mergedAt) })),
     week: g?.week.issueCount ?? 0,
     reviews: (g?.reviews.nodes ?? []).map((pr) => ({ ...base(pr), author: pr.author?.login, bot: pr.author?.__typename === "Bot",
