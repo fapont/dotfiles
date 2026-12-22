@@ -16,9 +16,14 @@ export async function resolveBins() {
 export async function sh(cmd, args, opts = {}) {
   return exec(bin(cmd), args, { timeout: 30_000, ...opts });
 }
+// The first line a failed command said; astern --json says it as { error: { message } }.
+export function errorLine(r) {
+  const line = r.stderr.trim().split("\n")[0];
+  try { return JSON.parse(line).error.message; } catch { return line || String(r.code); }
+}
 async function json(cmd, args) {
   const r = await sh(cmd, args);
-  if (r.code !== 0) throw new Error(`${cmd}: ${r.stderr.trim().split("\n")[0] || r.code}`);
+  if (r.code !== 0) throw new Error(`${cmd}: ${errorLine(r)}`);
   return JSON.parse(r.stdout);
 }
 
@@ -41,13 +46,13 @@ const base = (pr) => ({ number: pr.number, title: pr.title, url: pr.url, repo: r
 async function fetchTasks() {
   let tasks;
   try { tasks = (await json("astern", ["list", "--all", "--json"])).map(fromAstern); } catch (e) {
-    return { tasks: null, notice: `Tasks unavailable, is astern installed (mise bootstrap)? ${String(e.message ?? e)}` };
+    return { tasks: null, notice: `Tasks unavailable (${String(e.message ?? e)}). Is astern installed? mise bootstrap` };
   }
   const old = `${home()}/.hub/tasks.yaml`;
   if (!(await readTextFile(old).catch(() => null))?.trim()) return { tasks, notice: null };
   try {
     const left = notImported(await json("yq", ["-o", "json", "[.[].id]", old]), tasks);
-    return { tasks, notice: left.length ? `${left.length} task(s) of ~/.hub/tasks.yaml are not in astern: run \`astern import ~/.hub\`` : null };
+    return { tasks, notice: left.length ? `${left.length} task(s) of ~/.hub/tasks.yaml are not in astern: run \`astern import ~/.hub\` (it says why it refuses one)` : null };
   } catch (e) {
     return { tasks, notice: `Could not check ~/.hub/tasks.yaml against astern: ${String(e.message ?? e)}` };
   }

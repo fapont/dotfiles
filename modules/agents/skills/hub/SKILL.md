@@ -19,7 +19,7 @@ command -v astern >/dev/null || echo "astern is missing: run mise bootstrap"
 held=$(astern list --all --json) && [ -f ~/.hub/tasks.yaml ] && comm -23 <(yq -r '.[].id' ~/.hub/tasks.yaml | sed 's/^[tT]-0*//' | sort) <(jq -r '.[].id' <<<"$held" | sed 's/^t-0*//' | sort) | sed 's/^/not imported: t-/'
 ```
 
-Anything printed → stop and tell me: astern is missing or fails (its error), or run `astern import ~/.hub` (ids listed). Capture nothing before the import: a new task could take the id of an old one. If I already ran it and it refused some records, show its errors and go on only once I say so. `~/.hub/tasks.yaml`, `briefs/` and `holds/` are the old store: never write them.
+Anything printed → stop and tell me: astern is missing or fails (its error), or run `astern import ~/.hub` (ids listed; a record the import refuses says why). Capture nothing before the import: a new task could take the id of an old one. If I already ran it and it refused some records, show its errors and go on only once I say so. `~/.hub/tasks.yaml`, `briefs/` and `holds/` are the old store: never write them.
 
 | To | Command |
 |---|---|
@@ -97,7 +97,7 @@ Never transition Jira tickets or remove Slack saved items during triage; tell me
 
 ## `/hub start <id>`
 
-1. Need `status: ready` and a brief. No repo → ask (none is fine for a task with no code). If the task has a `parent`, refresh the brief's `## Story context` block first (parent title/description from Jira, sibling tasks from `astern list --all --json` and their PRs from the PR search), replacing the old block. The brief ends with this `## When done` section: add it, or replace an older one (an imported brief still says to edit `tasks.yaml`):
+1. Need `status: ready` and a brief. No repo → ask (none is fine for a task with no code). A repo and no `branch` link → pick one as in triage. If the task has a `parent`, refresh the brief's `## Story context` block first (parent title/description from Jira, sibling tasks from `astern list --all --json` and their PRs from the PR search), replacing the old block. The brief ends with this `## When done` section: add it, or replace an older one (an imported brief still says to edit `tasks.yaml`):
    ```markdown
    ## When done
    Open PRs as drafts. Once the acceptance criteria are met, CI is green and you reviewed your own diff,
@@ -119,14 +119,14 @@ Never transition Jira tickets or remove Slack saved items during triage; tell me
    - repo cloned (`~/Doctolib/<repo>/.git` exists): `git fetch -q origin <branch> 2>/dev/null; cd "$(wt switch <branch> --no-cd -x pwd 2>/dev/null || wt switch --create <branch> --no-cd -x pwd)" && <claude>`. The fetch makes a branch that exists on origin (someone else's PR to review, a task resumed elsewhere) known to `wt`, which then tracks it; only a branch nowhere yet is created. `-x pwd` prints the worktree's path: wt's own cd does not follow in `zsh -lic`, and Claude must start in the worktree (the app's diff panel reads its folder).
    - repo not cloned: `wt-clone git@github.com:doctolib/<repo>.git ~/Doctolib/<repo> && cd "$(wt switch --create <branch> --no-cd -x pwd)" && <claude>`
    - no repo: `<claude>`
-3. `astern update <id> --link session:herdr:<sp>` (with `--unlink session:herdr:<old>` if it still has one), then `astern move <id> in_progress`. If the task has a Jira key not already "En cours", always move it to "En cours" (`transitionJiraIssue`, transition id `31`), without asking.
+3. `astern update <id> --link session:herdr:<sp>` (with `--unlink session:herdr:<old>` if it still has one; a task with a repo and no `branch` link gets `--link branch:<branch>` too: without it or a Jira key the board never sees its PRs), then `astern move <id> in_progress`. If the task has a Jira key not already "En cours", always move it to "En cours" (`transitionJiraIssue`, transition id `31`), without asking.
 4. Say how to jump in: `herdr-app do space.select '{"id":"<sp>"}'`.
 
 Several ids → start each. A task's terminal: `herdr-app ls | jq -r --arg sp <sp> '.spaces[] | select(.id == $sp) | .tabs[].terminals[] | select(.app == "claude-code") | .terminal' | head -1`. To talk to it for me: `hc send <t> "<text>"`; to read it: `hc read <t> --lines 80`.
 
 ## `/hub add <text>`
 
-`astern add` the text (ask for the repo if it doesn't say), write its brief and repo with `astern update`, then `astern move <id> ready`.
+`astern add` the text (ask for the repo if it doesn't say), write its brief, repo and `--link branch:<name>` (when it has a repo) with `astern update`, then `astern move <id> ready`.
 
 ## `/hub hold <id> [why]`
 

@@ -5,7 +5,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { theme, focused, layout, run, setShared, shared, notify } from "herdr";
 import { ago, prState, commentsMessage, bulletsUnder, isTaskPr, checkSummary, jiraKeys } from "./logic.js";
-import { data, agentOf, taskOfSpace, reviewComments, prChecks, say, hub, prsOf, sh, open as openUrl } from "./data.js";
+import { data, agentOf, taskOfSpace, reviewComments, prChecks, say, hub, prsOf, sh, errorLine, open as openUrl } from "./data.js";
 import { find } from "./side.js";
 import { button, chip, link, tint, GLYPH, lines, mono } from "./ui.js";
 
@@ -41,7 +41,10 @@ export const panel = {
       try {
         const shown = JSON.parse(r.stdout);
         docs = { brief: shown.brief, handoff: shown.on_hold?.note };
-      } catch { docs = { brief: `Could not read the brief: ${r.stderr.trim().split("\n")[0] || r.code}` }; }
+      } catch {
+        if (again && this.docs.brief) return; // one failed poll keeps what is shown
+        docs = { brief: `Could not read the brief: ${errorLine(r)}` };
+      }
       this.docs = docs;
       cx.notify();
     });

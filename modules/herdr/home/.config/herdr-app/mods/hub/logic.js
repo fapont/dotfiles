@@ -33,7 +33,7 @@ export function isTaskPr(t, pr) {
 // The column a task shows in: its status, moved on by its PRs (all merged, or all out of draft).
 export function columnOf(d, t) {
   const open = d.mine.filter((pr) => isTaskPr(t, pr));
-  if (["in_progress", "review"].includes(t.status) && !open.length && d.merged.some((pr) => isTaskPr(t, pr))) return "merged";
+  if (t.status === "in_progress" && !open.length && d.merged.some((pr) => isTaskPr(t, pr))) return "merged";
   if (t.status === "in_progress" && open.length && open.every((pr) => !pr.isDraft)) return "review";
   return t.status;
 }
