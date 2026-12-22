@@ -1,7 +1,7 @@
 # Hub — Herdr app mod
 
 The `/hub` cockpit inside the Herdr app: my spaces and agents, my hub tasks, my PRs, and routines that run on their own.
-It reads `~/.hub` (written by the `hub` skill) and GitHub (`gh`), and drives terminals through herdr-core (`hc`).
+It reads the tasks from the `astern` CLI (written by the `hub` skill), `~/.hub/routines.yaml` and GitHub (`gh`), and drives terminals through herdr-core (`hc`).
 
 Layout: `layouts/hub.json`. Linked into `~/.config/herdr-app` by the `herdr` dotfile group (`modules/herdr/mise.herdr.toml`).
 
@@ -15,17 +15,19 @@ Layout: `layouts/hub.json`. Linked into `~/.config/herdr-app` by the `herdr` dot
 
 ## Tasks page
 
-The hub tasks (`~/.hub/tasks.yaml`) as a Kanban: To spec · Ready · In progress · Review · Merged · On hold (· Done).
+The hub tasks (`astern list --all --json`) as a Kanban: Captured · Ready · In progress · Review · Merged · On hold (· Done).
+Review and Merged come from the PRs; astern has no such status. A warning shows when astern is missing or fails, or when
+`~/.hub/tasks.yaml` holds tasks not imported yet (`astern import ~/.hub`).
 
 - A card moves on with its PRs: all out of draft → Review, all merged → Merged.
-- Per card: its Jira keys (links), its PRs with their state, and the next action — Open (its agent), Start, Spec, Resume, Triage, Hold, Done / Drop (click twice).
+- Per card: its Jira keys (links), its PRs with their state, and the next action — Open (its agent), Start, Spec, Resume, Hold, Done / Drop (click twice), and its cost once measured.
 - Filter field, and a field that adds a task (`/hub add …` in the hub session). Triage and Show done buttons.
 
 ## Right panel (`⌘⌥B`)
 
 For the task shown in the center, an icon rail switches between:
 
-- **Brief**: the task's brief (`~/.hub/briefs/<id>.md`) and its hold note (`~/.hub/holds/<id>.md`).
+- **Brief**: the task's brief and its hold note (`astern show <id> --json`).
 - **Review**: its PRs' unresolved review threads and reviews, sent back to its agent as one message.
 - **PRs**: its PRs, their CI checks (running, failed, passed), and the action they need (Fix CI, Resolve conflicts, Address review, Mark ready, Merge).
 - **Changes**: the agent's diff (local, branch or PR), commented line by line, then sent to the agent as one review.
@@ -102,7 +104,7 @@ Keys (in `~/.config/herdr-app/keys.json`, not in the dotfiles): `⌘⌥2` Tasks 
 | `pages.js` | Tasks page |
 | `routines.js` | Routines page and reader |
 | `panel.js`, `review.js` | right panel |
-| `data.js` | data from `~/.hub`, GitHub and herdr-core; actions; routine runs and run log |
+| `data.js` | data from astern, `~/.hub`, GitHub and herdr-core; actions; routine runs and run log |
 | `logic.js` | pure rules (PR state, schedules, events…), tested by `logic.test.mjs` |
 | `ui.js`, `link.js` | building blocks, link handler |
 

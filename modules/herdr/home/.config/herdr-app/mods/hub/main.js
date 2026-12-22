@@ -50,12 +50,15 @@ class Hub extends View {
 
   refresh(cx) {
     cx.spawn(async (cx) => {
-      if (!shared("hub.bin")) await resolveBins().catch(() => {});
+      if (!shared("hub.bin")?.astern) await resolveBins().catch(() => {});
       const d = await fetchData();
       d.agentBranches = await readAgentBranches().catch(() => ({}));
       // GitHub failed (a 502, offline): keep what it said last time rather than empty lists.
       const prev = data();
       if (d.gh === false && prev) Object.assign(d, { mine: prev.mine, merged: prev.merged, week: prev.week, reviews: prev.reviews });
+      // astern failed (the daemon did not answer): keep the last tasks, as for GitHub.
+      if (!d.astern && prev) Object.assign(d, { tasks: prev.tasks, done: prev.done });
+      if (d.notice && d.notice !== prev?.notice) notify({ title: "hub", body: d.notice, level: "warning", action: { name: "hub.tasks" } });
       this.wake(d);
       this.fire(d);
       setShared("hub.data", d);

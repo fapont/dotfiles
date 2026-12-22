@@ -1,7 +1,7 @@
 // node --test mods/hub/logic.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isTaskPr, columnOf, prActions, breaks, taskOfUrl, prState, parseOptions, parseDiff, reviewMessage } from "./logic.js";
+import { fromAstern, notImported, costText, isTaskPr, columnOf, prActions, breaks, taskOfUrl, prState, parseOptions, parseDiff, reviewMessage } from "./logic.js";
 
 const pr = (o) => ({ number: 1, title: "chore: x", url: "u1", repo: "s", branch: "", ...o });
 
@@ -160,4 +160,22 @@ test("review comments: state, wake and event", async () => {
   assert.equal(breaks({ a: { ci: "SUCCESS", threads: 0 } }, { ...p, isDraft: true, threads: 0 }), null);
   assert.equal(breaks({ a: { ci: "PENDING", threads: 0 } }, { ...p, threads: 0 }), null);
   assert.ok(prActions([{ ...p, isDraft: true }]).find(([l]) => l === "Mark ready")[1].includes("gh pr ready"));
+});
+
+test("astern tasks as the views read them", () => {
+  const link = (kind, value) => ({ kind, value });
+  const t = fromAstern({ id: "t-002", title: "x", status: "in_progress", on_hold: null, updated_at: 5, cost_usd: null,
+    links: [link("jira", "MLP-2"), link("jira_linked", "MLP-5"), link("jira_linked", "MLP-6"), link("slack", "s"), link("branch", "mlp-2-x"),
+      link("session", "claude:abc"), link("session", "herdr:spOLD"), link("session", "herdr:spNEW")] });
+  assert.deepEqual(t, { id: "t-002", title: "x", status: "in_progress", waiting_on: undefined, jira: "MLP-2", jira_links: ["MLP-5", "MLP-6"],
+    branch: "mlp-2-x", herdr: "spNEW", updated_at: 5, cost_usd: null });
+  assert.equal(columnOf({ mine: [pr({ branch: "mlp-2-x", isDraft: false })], merged: [] }, t), "review");
+  const held = fromAstern({ id: "t-003", title: "y", status: "in_progress", on_hold: { reason: "Bob" }, links: [] });
+  assert.deepEqual([held.status, held.waiting_on, held.jira, held.herdr], ["on_hold", "Bob", undefined, undefined]);
+});
+
+test("old hub tasks missing from astern, and costs", () => {
+  assert.deepEqual(notImported(["t-001", "t-2", "t-003"], [{ id: "t-001" }, { id: "t-002" }]), ["t-003"]);
+  assert.deepEqual(notImported(null, []), []);
+  assert.deepEqual([null, 0, 0.004, 1.5].map(costText), ["", "$0.00", "<$0.01", "$1.50"]);
 });

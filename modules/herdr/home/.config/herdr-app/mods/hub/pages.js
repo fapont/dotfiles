@@ -2,11 +2,11 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { theme, run, notify, shared } from "herdr";
-import { prState, prActions, columnOf, jiraKeys } from "./logic.js";
+import { prState, prActions, columnOf, jiraKeys, costText } from "./logic.js";
 import { data, agentOf, prsOf, hub, say, sh, focusAgent } from "./data.js";
 import { chip, button, link, tint, GLYPH } from "./ui.js";
 
-const STATUS = { inbox: ["Inbox", "accent"], spec: ["To spec", "muted"], ready: ["Ready", "accent"], in_progress: ["In progress", "working"],
+const STATUS = { captured: ["Captured", "muted"], ready: ["Ready", "accent"], in_progress: ["In progress", "working"],
   review: ["Review", "done"], merged: ["Merged", "done"], on_hold: ["On hold", "dim"], done: ["Done", "dim"] };
 const jiraUrl = (key) => `https://doctolib.atlassian.net/browse/${key}`;
 
@@ -72,8 +72,8 @@ export const pages = {
     const d = data() ?? { tasks: [], done: [], mine: [], merged: [] };
     const q = this.filterText("tasks");
     const match = (x) => !q || `${x.id} ${x.title} ${jiraKeys(x).join(" ")} ${x.waiting_on ?? ""}`.toLowerCase().includes(q);
-    const started = (x) => ["in_progress", "review", "on_hold"].includes(x.status);
-    const columns = ["inbox", "spec", "ready", "in_progress", "review", "merged", "on_hold", ...(this.showDone ? ["done"] : [])];
+    const started = (x) => ["in_progress", "on_hold"].includes(x.status);
+    const columns = ["captured", "ready", "in_progress", "review", "merged", "on_hold", ...(this.showDone ? ["done"] : [])];
     const byCol = Object.fromEntries(columns.map((c) => [c, []]));
     for (const x of d.tasks.filter(match)) byCol[columnOf(d, x)]?.push(x);
     if (this.showDone) byCol.done = d.done.filter(match);
@@ -85,9 +85,8 @@ export const pages = {
       const action = col === "done" ? null
         : agent ? button(`open-${x.id}`, "Open", () => focusAgent(agent.address))
         : x.status === "ready" ? button(`start-${x.id}`, "Start", () => hub(`/hub start ${x.id}`), { primary: true })
-        : x.status === "spec" ? button(`spec-${x.id}`, "Spec", () => hub(`Spec ${x.id} with the hub skill`))
+        : x.status === "captured" ? button(`spec-${x.id}`, "Spec", () => hub(`Spec ${x.id} with the hub skill`))
         : x.status === "on_hold" ? button(`resume-${x.id}`, "Resume", () => hub(`/hub resume ${x.id}`))
-        : x.status === "inbox" ? button(`tri-${x.id}`, "Triage", () => hub("/hub triage"))
         : null;
       // Finish (started) or drop (not started): first click arms, second runs it.
       const close = col === "done" ? null : button(`close-${x.id}`, armed ? (started(x) ? "Confirm done" : "Confirm drop") : started(x) ? "Done" : "Drop", (cx) => {
@@ -101,6 +100,7 @@ export const pages = {
           .child(div().text_size(11).text_color(t.dim).child(x.id))
           .children(jiraKeys(x).map((k) => link(`kj-${x.id}-${k}`, k, jiraUrl(k))))
           .child(div().flex_1())
+          .when(x.cost_usd != null, (el) => el.child(div().text_size(11).text_color(t.dim).child(costText(x.cost_usd))))
           .when(Boolean(agent), (el) => el.child(div().text_size(12).text_color(t[agent.status] ?? t.dim).child(GLYPH[agent.status] ?? "○"))))
         .child(div().text_size(12.5).text_color(col === "done" ? t.dim : t.foreground).child(x.title))
         .when(col === "on_hold" && Boolean(x.waiting_on), (el) => el.child(div().text_size(11).text_color(t.dim).child(`⏸ ${x.waiting_on}`)))
@@ -109,7 +109,7 @@ export const pages = {
           .child(chip(prState(pr)[0].replace("Blocked: ", ""), prState(pr)[1], true))))
         .when(Boolean(action || close), (el) => el.child(h_flex().gap(6).pt(2)
           .when(Boolean(action), (e) => e.child(action))
-          .when(["in_progress", "review"].includes(x.status), (e) => e.child(button(`hold-${x.id}`, "Hold", () => hub(`/hub hold ${x.id}`))))
+          .when(x.status === "in_progress", (e) => e.child(button(`hold-${x.id}`, "Hold", () => hub(`/hub hold ${x.id}`))))
           .child(div().flex_1())
           .when(Boolean(close), (e) => e.child(close))));
     };
@@ -119,6 +119,7 @@ export const pages = {
         h_flex().gap(8)
           .child(button("tasks-triage", "Triage", () => hub("/hub triage")))
           .child(button("tasks-showdone", this.showDone ? "Hide done" : "Show done", (cx) => { this.showDone = !this.showDone; cx.notify(); }))))
+      .when(Boolean(d.notice), (el) => el.child(div().p(8).rounded(8).bg(tint(t.blocked, "22")).text_color(t.blocked).text_size(12).child(d.notice ?? "")))
       .child(h_flex().gap(8)
         .child(div().flex_1().child(this.filterInput("tasks")))
         .child(div().flex_1().child(Input.new(this.addInput).h(32).px(10).rounded(8).border_1().border_color(t.input).bg(t.surface).text_size(12.5))))

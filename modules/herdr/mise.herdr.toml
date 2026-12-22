@@ -1,6 +1,11 @@
 # herdr, the agent-aware terminal multiplexer (trial, alongside cmux).
 [tools]
 herdr = "latest"
+# astern: the hub's task store (skill `hub`, mod `hub`). Private repo with no release: built from git, which
+# takes rust, a C compiler and this machine's GitHub SSH key (`mise run setup-github-ssh`). The GIT_CONFIG_*
+# variables make git clone that URL over SSH; CARGO_NET_GIT_FETCH_WITH_CLI makes cargo use git to fetch.
+rust = "1.100.1"
+"cargo:https://github.com/fapont/astern" = { version = "rev:82e6303107a937ae1f51c3d0b2847aa8eeb5019a", locked = true, install_env = { CARGO_NET_GIT_FETCH_WITH_CLI = "true", GIT_CONFIG_COUNT = "1", GIT_CONFIG_KEY_0 = "url.ssh://git@github.com/fapont/.insteadOf", GIT_CONFIG_VALUE_0 = "https://github.com/fapont/" } }
 
 # macOS system toasts (config.toml [ui.toast]) bring Ghostty to the front on click.
 [bootstrap.packages]

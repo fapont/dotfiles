@@ -1,5 +1,24 @@
 // Pure /hub rules, shared by the views and logic.test.mjs (node --test). No herdr imports here.
 
+// A task as `astern list --json` gives it, in the shape the views read. Its column may still move on with its
+// PRs (columnOf). The last session link is the current one.
+export function fromAstern(t) {
+  const all = (kind) => (t.links ?? []).filter((l) => l.kind === kind).map((l) => l.value);
+  return { id: t.id, title: t.title, status: t.on_hold ? "on_hold" : t.status, waiting_on: t.on_hold?.reason,
+    jira: all("jira")[0], jira_links: all("jira_linked"), branch: all("branch")[0],
+    herdr: all("session").findLast((s) => s.startsWith("herdr:"))?.slice(6), updated_at: t.updated_at, cost_usd: t.cost_usd };
+}
+
+// The ids of the old ~/.hub/tasks.yaml that astern does not hold: not imported yet, or refused by the import.
+export function notImported(hubIds, tasks) {
+  const num = (id) => Number(String(id).replace(/^t-/i, ""));
+  const held = new Set(tasks.map((t) => num(t.id)));
+  return (hubIds ?? []).filter((id) => !held.has(num(id)));
+}
+
+// A task's estimated cost; "" while unknown (never shown as zero).
+export const costText = (usd) => (usd == null ? "" : usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`);
+
 // A task's Jira keys: its own, then the linked ones (jira_links, e.g. the sub-tickets it carries).
 export const jiraKeys = (t) => [t.jira, ...(t.jira_links ?? [])].filter(Boolean);
 
