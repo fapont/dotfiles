@@ -299,3 +299,11 @@ test("repo: an answer is linked on any open task, a moot question withdrawn", as
   assert.deepEqual(repoSteps([], [open, answered], [], ["t-1"]), [{ withdraw: "d-2" }], "closed, even with no folder to offer");
   assert.deepEqual(repoSteps([], [open], ["web"], []), [], "a task not listed is left alone");
 });
+
+test("define: offered when it failed or never started", async () => {
+  const { defineLabel } = await import("./logic.js");
+  assert.equal(defineLabel({ status: "captured", definition: "failed" }, false), "Try again");
+  assert.equal(defineLabel({ status: "captured" }, false), "Define");
+  for (const [t, old] of [[{ status: "captured" }, true], [{ status: "captured", definition: "running" }, false],
+    [{ status: "captured", definition: "done" }, false], [{ status: "ready" }, false]]) assert.equal(defineLabel(t, old), null);
+});

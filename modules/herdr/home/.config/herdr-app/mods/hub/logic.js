@@ -312,6 +312,10 @@ fi
 command rm -f $f $f.was $f.now`];
 }
 
+// The button that (re)starts a captured task's definition, when it has none running or done.
+export const defineLabel = (task, old) => task.status !== "captured" || old ? null
+  : task.definition === "failed" ? "Try again" : task.definition ? null : "Define";
+
 export const NO_REPO = "no repo";
 // A repo is one folder name, never a path or an option. `ls -1p`'s output: folders end with "/".
 export const foldersOf = (ls) => ls.split("\n").filter((l) => /^\w[\w.-]*\/$/.test(l)).map((l) => l.slice(0, -1));

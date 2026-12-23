@@ -50,7 +50,8 @@ A line, a ticket key, a Slack link or a pull request in the board's field: the m
 is in Captured at once. A reference already held says which task holds it, closed or not, and nothing else happens.
 
 Then `astern define <id>` writes its title, brief, repo and branch in the background, any number side by side. The card
-says `defining…`, or `definition failed` with **Try again** (log: `astern show <id> --json`, `.definition.log`). It
+says `defining…`, or `definition failed` with **Try again** (log: `astern show <id> --json`, `.definition.log`). A
+captured card with no definition (never asked, or it could not start) has **Define**, which writes over its brief. It
 runs from `zsh -lic` in `~`, under `fnox exec` when there is one, so the agent has my credentials.
 
 A task defined without a repo gets a question (`astern ask --key repo`): the likely folders of `~/Doctolib` (named in

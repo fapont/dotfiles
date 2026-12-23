@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
 import { theme, run, notify, shared, terminals, readTextFile } from "herdr";
-import { prState, prActions, columnOf, jiraKeys, costText, ago, QUEUE_KINDS } from "./logic.js";
+import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, QUEUE_KINDS } from "./logic.js";
 import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, answerRepo } from "./data.js";
 import { chip, button, link, tint, GLYPH, heading } from "./ui.js";
 
@@ -168,8 +168,8 @@ export const pages = {
       const agent = agentOf(x);
       const armed = this.armed === x.id;
       const prs = col === "done" ? [] : prsOf(x, d);
-      const action = col === "done" || x.definition === "running" ? null
-        : x.definition === "failed" ? button(`retry-${x.id}`, "Try again", () => define(x.id), { primary: true })
+      const again = defineLabel(x, d.old);
+      const action = col === "done" || x.definition === "running" || x.definition === "failed" ? null
         : agent ? button(`open-${x.id}`, "Open", () => focusAgent(agent.address))
         : x.status === "ready" ? button(`start-${x.id}`, "Start", () => hub(`/hub start ${x.id}`), { primary: true })
         : x.status === "captured" ? button(`spec-${x.id}`, "Spec", () => hub(`Spec ${x.id} with the hub skill`))
@@ -201,6 +201,7 @@ export const pages = {
           .child(chip(prState(pr)[0].replace("Blocked: ", ""), prState(pr)[1], true))))
         .when(Boolean(action || close), (el) => el.child(h_flex().gap(6).pt(2)
           .when(Boolean(action), (e) => e.child(action))
+          .when(Boolean(again), (e) => e.child(button(`def-${x.id}`, again, () => define(x.id), { primary: again === "Try again" })))
           .when(x.status === "in_progress", (e) => e.child(button(`hold-${x.id}`, "Hold", () => hub(`/hub hold ${x.id}`))))
           .child(div().flex_1())
           .when(Boolean(close), (e) => e.child(close))));
