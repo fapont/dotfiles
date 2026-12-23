@@ -1,7 +1,7 @@
 // node --test mods/hub/logic.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromAstern, notImported, costText, isTaskPr, columnOf, prActions, breaks, taskOfUrl, prState, parseOptions, parseDiff, reviewMessage, latestDone } from "./logic.js";
+import { fromAstern, costText, isTaskPr, columnOf, prActions, breaks, taskOfUrl, prState, parseOptions, parseDiff, reviewMessage, latestDone } from "./logic.js";
 
 const pr = (o) => ({ number: 1, title: "chore: x", url: "u1", repo: "s", branch: "", ...o });
 
@@ -176,9 +176,7 @@ test("astern tasks as the views read them", () => {
   assert.deepEqual([held.status, held.waiting_on, held.jira, held.herdr], ["on_hold", "Bob", undefined, undefined]);
 });
 
-test("old hub tasks missing from astern, and costs", () => {
-  assert.deepEqual(notImported(["t-001", "t-2", "t-003"], [{ id: "t-001" }, { id: "t-002" }]), ["t-003"]);
-  assert.deepEqual(notImported(null, []), []);
+test("costs", () => {
   assert.deepEqual([null, 0, 0.004, 1.5].map(costText), ["", "$0.00", "<$0.01", "$1.50"]);
 });
 

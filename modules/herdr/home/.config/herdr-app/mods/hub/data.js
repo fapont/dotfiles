@@ -1,7 +1,7 @@
 // Data and actions shared by every hub view. The rail copy (always shown) fetches and shares;
 // the other copies only read shared("hub.data") and the live herdr state.
 import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
-import { isTaskPr, withEvent, fromAstern, notImported, latestDone, queueOf } from "./logic.js";
+import { isTaskPr, withEvent, fromAstern, latestDone, queueOf } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
@@ -41,20 +41,10 @@ const repoOf = (pr) => pr.repository.nameWithOwner.replace(/^doctolib\//, "");
 const base = (pr) => ({ number: pr.number, title: pr.title, url: pr.url, repo: repoOf(pr), isDraft: pr.isDraft, branch: pr.headRefName,
   updated: Date.parse(pr.updatedAt), add: pr.additions, del: pr.deletions });
 
-// The tasks, from the astern CLI, and what is wrong with them: astern missing or failing, or tasks
-// of the old hub file still to import. { tasks: null } when astern did not answer.
+// The tasks, from the astern CLI, or { tasks: null } and why when it is missing or fails.
 async function fetchTasks() {
-  let tasks;
-  try { tasks = (await json("astern", ["list", "--all", "--json"])).map(fromAstern); } catch (e) {
+  try { return { tasks: (await json("astern", ["list", "--all", "--json"])).map(fromAstern), notice: null }; } catch (e) {
     return { tasks: null, notice: `Tasks unavailable (${String(e.message ?? e)}). Is astern installed? mise bootstrap` };
-  }
-  const old = `${home()}/.hub/tasks.yaml`;
-  if (!(await readTextFile(old).catch(() => null))?.trim()) return { tasks, notice: null };
-  try {
-    const left = notImported(await json("yq", ["-o", "json", "[.[].id]", old]), tasks);
-    return { tasks, notice: left.length ? `${left.length} task(s) of ~/.hub/tasks.yaml are not in astern: run \`/hub\`, which gives the one-time import command` : null };
-  } catch (e) {
-    return { tasks, notice: `Could not check ~/.hub/tasks.yaml against astern: ${String(e.message ?? e)}` };
   }
 }
 

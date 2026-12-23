@@ -12,22 +12,13 @@ One place for every task: Jira tickets assigned to me, Slack messages I saved fo
 
 Tasks, briefs and hold notes live in `astern` (`astern --help`). Read and write them with its commands only, never its files. `--json` prints JSON; a refused command exits non-zero and says why: report it, don't work around it.
 
-**Before any command**, check that astern is there and holds the old hub's tasks:
+**Before any command**, check that astern is there:
 
 ```bash
-command -v astern >/dev/null || echo "astern is missing: run mise bootstrap"
-held=$(astern list --all --json) && [ -f ~/.hub/tasks.yaml ] && comm -23 <(yq -r '.[].id' ~/.hub/tasks.yaml | sed 's/^[tT]-0*//' | sort) <(jq -r '.[].id' <<<"$held" | sed 's/^t-0*//' | sort) | sed 's/^/not imported: t-/'
+command -v astern >/dev/null || echo "astern is missing: run mise bootstrap"; astern list --json >/dev/null
 ```
 
-Anything printed → stop and tell me: astern is missing or fails (its error), or the listed ids are not imported: give me the one-time import below to run (I quit the Herdr app first: its board would restart the astern daemon, which the script refuses). Capture nothing before the import: a new task could take the id of an old one, and the script refuses a database that already holds tasks. If it printed `error:` lines, it wrote nothing: show them; I fix `tasks.yaml` and run it again. If it says the database already holds tasks, `import_hub.README.txt` (downloaded beside it) says how to start over.
-
-```bash
-d=$(mktemp -d) && gh release download v0.0.3 -R fapont/astern -p 'import_hub*' -D "$d" && astern list && astern stop && python3 -I "$d/import_hub.py"
-```
-
-Once imported, run the check again; when it prints nothing, have me rename the old file, so that a forgotten reader fails visibly (the check and the board accept its absence): `mv ~/.hub/tasks.yaml ~/.hub/tasks.yaml.imported`.
-
-`~/.hub/tasks.yaml` (renamed `tasks.yaml.imported` once checked), `briefs/` and `holds/` are the old store: never write them.
+Anything printed → stop and tell me.
 
 | To | Command |
 |---|---|
