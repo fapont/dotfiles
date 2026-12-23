@@ -80,15 +80,19 @@ It needs astern 0.0.4: an older one still lists and adds, and says so.
 (`Done? open PR, uncommitted`); the second concludes the task (`astern move`) and closes its space. No agent is waited
 for, and if the move fails the space stays. Then, in the background:
 
-- a run `close` (`astern run`, in a herdr-core terminal with no space) reads the brief, the PRs and an extract of the
-  session's transcript, and asks which lessons to keep (`--key keep`);
+- a run `close` (`astern run`, in a herdr-core terminal with no space). Its script puts in a private folder
+  `brief.json`, `prs.json` (`gh pr view` of the task's pull requests) and an extract of the session's transcript; the
+  agent reads them, with no shell, and replies 3 to 7 lessons, which the script checks and asks (`--key keep`);
 - the board itself asks `Close KEY?` (`--key close-ticket`) when the task has its own ticket, no other open task holds it
-  and none of my PRs on it is open.
+  and no PR of the task is open (mine, or linked to it with a `pr` link). While GitHub or astern does not answer, it says
+  so and tries again at each refresh.
 
-An answer, given in the Queue or with `astern answer`, starts its run once (`~/.hub/claims/`): `yes` moves the ticket
-(checked again first: still not shared, no PR open), the lessons ticked are written to the knowledge base. A run that
-failed or was interrupted stays in the Queue with its last line and **Run again** (the task stays closed; unfold it to
-copy the lessons). The rail says how many runs are going (`Queue · ↻2`).
+An answer, given in the Queue or with `astern answer`, starts its run once (`~/.hub/claims/`): `yes` moves the ticket,
+the lessons ticked are written to the knowledge base. Everything is checked again first (task still closed, answer still
+there, ticket not shared, no PR open), and an answer given by an agent (`claude:…`) starts nothing. astern records who
+answered without proving it, so that stops a slip, not an agent set on passing for me. A run that failed or was
+interrupted stays in the Queue with its last line and **Run again** (the task stays closed; unfold it to copy the
+lessons). The rail says how many runs are going (`Queue · ↻2`).
 
 With an astern older than 0.0.4, Done sends `/hub done` to the hub session, which `/hub done <id>` in a session still is.
 
@@ -98,19 +102,15 @@ Settings, in `~/.hub/state.yaml`, all optional but the second:
 agent: claude --model haiku                      # every background run (define_claude wins for definitions); no permission flags
 close_ticket_tool: mcp__<server>__transitionJiraIssue   # without it, a "yes" shows as failed
 keep_tools: mcp__personnal-coding__basic_memory-bm_write mcp__personnal-coding__basic_memory-bm_search   # the default
-close_read_tools: mcp__<server>__getJiraIssue    # read-only tracker tools for the close run
 ```
 
 Only `mcp__<server>__<tool>` names are taken. The runs are `claude -p --permission-mode dontAsk`:
 
-| run | built-in tools | allowed |
-|---|---|---|
-| `close` | Bash, Read | `astern show <id>`, `astern ask <id> …`, `gh pr view`, `close_read_tools`, reads of its private folder |
-| `keep` | none | `keep_tools` |
-| `close-ticket` | none | `close_ticket_tool` |
-
-`close` does not load my user settings (their allow rules would apply), so no plugin either: its read tools must come
-from a user-scope MCP server or a claude.ai connector.
+| run | built-in tools | allowed | my settings |
+|---|---|---|---|
+| `close` | Read | the files of its private folder | not loaded, but the cost hook; no MCP server, no secret in its environment |
+| `keep` | none | `keep_tools` | loaded (hooks, plugins, what they allow), under `fnox exec` |
+| `close-ticket` | none | `close_ticket_tool` | the same |
 
 ## Right panel (`⌘⌥B`)
 
@@ -194,7 +194,7 @@ Keys (in `~/.config/herdr-app/keys.json`, not in the dotfiles): `⌘⌥1` Queue 
 | `routines.js` | Routines page and reader |
 | `panel.js`, `review.js` | right panel |
 | `data.js` | data from astern, `~/.hub`, GitHub and herdr-core; actions (adding, defining, answers, closing); routine runs and run log |
-| `logic.js` | pure rules (PR state, schedules, events…), tested by `logic.test.mjs` |
+| `logic.js` | pure rules (PR state, schedules, events…), tested by `logic.test.mjs`; `data.test.mjs` tests what closing does |
 | `ui.js`, `link.js` | building blocks, link handler |
 
-Develop: `node --test logic.test.mjs`, `herdr-app check .`. Saving reloads the mod, but sub-modules can stay stale: switch layout away and back (`herdr-app do layout.switch --name main`, then `hub`).
+Develop: `node --test` (`data.test.mjs` runs `data.js` on a fake `herdr` module), `herdr-app check .`. Saving reloads the mod, but sub-modules can stay stale: switch layout away and back (`herdr-app do layout.switch --name main`, then `hub`).
