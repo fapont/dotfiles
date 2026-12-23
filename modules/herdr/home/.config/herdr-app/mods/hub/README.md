@@ -30,7 +30,7 @@ For the task shown in the center, an icon rail switches between:
 
 - **Brief**: the task's brief and its hold note (`astern show <id> --json`).
 - **Review**: its PRs' unresolved review threads and reviews, sent back to its agent as one message.
-- **PRs**: its PRs, their CI checks (running, failed, passed), and the action they need (Fix CI, Resolve conflicts, Address review, Mark ready, Merge).
+- **PRs**: its PRs, their CI checks (running, failed, passed), their place in the merge queue (`In merge queue · 2`, red when its queue checks fail), and the action they need (Fix CI, Resolve conflicts, Address review, Mark ready, Merge).
 - **Changes**: the agent's diff (local, branch or PR), commented line by line, then sent to the agent as one review.
 
 ## Routines page

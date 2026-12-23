@@ -42,6 +42,8 @@ const failing = (ci) => ci === "FAILURE" || ci === "ERROR";
 
 // Where one of my PRs stands, worst first: [label, theme color, action].
 export function prState(pr) {
+  // In the merge queue (position from 1): GitHub merges it on its own unless its queue checks fail.
+  if (pr.queue) return pr.queue.state === "UNMERGEABLE" ? ["Blocked: fails in merge queue", "blocked", null] : [`In merge queue · ${pr.queue.position}${pr.queue.position === 1 ? " (next)" : ""}`, "working", null];
   if (failing(pr.ci)) return ["Blocked: CI is failing", "blocked", "Fix CI"];
   if (pr.isConflicting) return ["Blocked: conflicts", "blocked", "Resolve conflicts"];
   if (pr.review === "CHANGES_REQUESTED") return ["Blocked: changes requested", "blocked", "Address review"];
