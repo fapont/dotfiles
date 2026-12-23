@@ -10,7 +10,7 @@
 //            PRs' review comments sent back to its agent, its PRs and their CI checks
 import { View } from "gpui-kit";
 import { agents, focused, setShared, shared, setBadge, notify, props, checking, window, nextCommand, layout, run, hc as hcRun } from "herdr";
-import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor, keepTasks } from "./logic.js";
+import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor, keepTasks, pollEvery } from "./logic.js";
 import { resolveBins, fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, sh, KEEP_RUNS } from "./data.js";
 import { CI, REVIEW } from "./ui.js";
 import { side, centerPage, counts, find } from "./side.js";
@@ -73,7 +73,12 @@ class Hub extends View {
 
   // While a definition runs, reads the tasks alone so that its card follows.
   pollDefinitions(cx) {
-    if (this.defining || window()?.visible === false || !data()?.tasks.some((t) => t.definition === "running")) return;
+    if (!data()?.tasks.some((t) => t.definition === "running")) { this.runningSince = null; return; }
+    const now = Date.now();
+    this.runningSince ??= now;
+    // Half a second of slack for the timer's own drift.
+    if (this.defining || window()?.visible === false || now - (this.polledAt ?? 0) < pollEvery(now - this.runningSince) - 500) return;
+    this.polledAt = now;
     this.defining = true;
     cx.spawn(async (cx) => {
       await reloadTasks().finally(() => (this.defining = false));

@@ -363,6 +363,15 @@ export function repoSteps(tasks, decisions, folders, closed = []) {
   })];
 }
 
+// How often the tasks are read while a definition runs, by how long one has been running.
+export const pollEvery = (ms) => (ms < 120_000 ? 3_000 : 15_000);
+
+// The free answer's field is shared: keeps what was typed for `from`, returns what was typed for `to`.
+export function swapDraft(drafts, from, value, to) {
+  if (from) drafts[from] = value;
+  return drafts[to] ?? "";
+}
+
 // `next` with `prev`'s tasks when astern failed on it, or when `prev` read them later (a slow fetch that started first).
 export function keepTasks(prev, next) {
   if (!prev) return next;

@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
 import { theme, run, notify, shared, terminals, readTextFile } from "herdr";
-import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, QUEUE_KINDS } from "./logic.js";
+import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, swapDraft, QUEUE_KINDS } from "./logic.js";
 import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, answerRepo } from "./data.js";
 import { chip, button, link, tint, GLYPH, heading } from "./ui.js";
 
@@ -45,9 +45,11 @@ export const pages = {
     });
     // The free answer of the unfolded repo question.
     this.repoInput = InputState.new({ placeholder: "Another folder of ~/Doctolib… (Enter)" });
+    this.drafts = {};
     this.repoInput.on("submit", () => {
       const text = this.repoInput.value().trim();
-      if (text && this.qDecision) answerRepo(this.qDecision, text, { free: true }).then((ok) => ok && this.repoInput.set_value(""));
+      const asked = this.qDecision;
+      if (text && asked) answerRepo(asked, text, { free: true }).then((ok) => ok && this.qDecision?.id === asked.id && this.repoInput.set_value(""));
     });
   },
 
@@ -125,7 +127,13 @@ export const pages = {
       const id = decision?.id ?? task.id;
       const unfolded = this.qOpen === id;
       const head = h_flex().id(`q-${id}`).gap(10).items_center().px(12).py(8).cursor_pointer().hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { this.qOpen = unfolded ? null : id; this.qDecision = unfolded ? null : decision; cx.notify(); })
+        .on_click((_e, cx) => {
+          const next = unfolded ? null : decision;
+          this.repoInput.set_value(swapDraft(this.drafts, this.qDecision?.id, this.repoInput.value(), next?.id));
+          this.qOpen = unfolded ? null : id;
+          this.qDecision = next;
+          cx.notify();
+        })
         .child(div().w(14).flex_none().text_color(t[color]).child(glyph))
         .child(div().w(220).flex_none().truncate().font_semibold().child(`${task.id} ${task.title}`))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(decision ? decision.question : [...task.repos, task.branch].filter(Boolean).join(" · ")))

@@ -316,3 +316,12 @@ test("errors: the command's own, not what the login shell said before it", async
   assert.equal(errorLine({ code: 1, stderr: "gh: bad gateway\nmore" }), "gh: bad gateway");
   assert.equal(errorLine({ code: 7, stderr: "" }), "7");
 });
+
+test("definitions are polled less once they run long; a typed answer stays with its question", async () => {
+  const { pollEvery, swapDraft } = await import("./logic.js");
+  assert.deepEqual([pollEvery(0), pollEvery(119_000), pollEvery(121_000)], [3_000, 3_000, 15_000]);
+  const drafts = {};
+  assert.equal(swapDraft(drafts, "d-1", "kub", "d-2"), "");
+  assert.equal(swapDraft(drafts, "d-2", "we", "d-1"), "kub");
+  assert.equal(swapDraft(drafts, undefined, "kub", "d-2"), "we");
+});
