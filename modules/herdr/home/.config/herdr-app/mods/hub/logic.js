@@ -47,6 +47,22 @@ export function prActions(prs) {
   ].filter(([, l]) => l).map(([label, l, text]) => [label, text.replace("{}", l)]);
 }
 
+// How an agent's turn ended, from the label the Stop hook sets (hub.ask): "ask" (a question), "stuck" (⛔), or null.
+export const turnOf = (label) => (label?.startsWith("⛔") ? "stuck" : label?.startsWith("❓") ? "ask" : null);
+
+// What waits on me, most urgent first, oldest first within a kind: agents blocked on a permission, stuck, asking,
+// my PRs ready to merge, then agents that finished a turn I haven't looked at (Herdr's "done" turns "idle" once seen).
+// An agent dismissed at its current state (seq) stays out until its state changes.
+export const QUEUE_KINDS = ["blocked", "stuck", "ask", "merge", "done"];
+export function queueOf(agents, labelOf, dismissed = {}, prs = []) {
+  const kindOf = (a) => (a.status === "working" ? null : a.status === "blocked" ? "blocked" : turnOf(labelOf(a.address)) ?? (a.status === "done" ? "done" : null));
+  const items = [
+    ...agents.map((a) => ({ kind: kindOf(a), agent: a, since: a.since ?? 0 })).filter((x) => x.kind && dismissed[x.agent.address] !== x.agent.seq),
+    ...prs.filter((pr) => prState(pr)[2] === "Merge").map((pr) => ({ kind: "merge", pr, since: pr.updated ?? 0 })),
+  ];
+  return items.sort((x, y) => QUEUE_KINDS.indexOf(x.kind) - QUEUE_KINDS.indexOf(y.kind) || x.since - y.since);
+}
+
 // PR transitions worth waking the agent for: CI went red, a review asked for changes, new unresolved review
 // comments (unknown before → no transition, so a first fetch wakes nobody), or CI went green on a draft (mark it ready).
 export function breaks(prev, pr) {

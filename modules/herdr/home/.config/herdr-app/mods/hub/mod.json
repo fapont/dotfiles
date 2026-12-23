@@ -13,6 +13,11 @@
   ],
   "palette": [
     {
+      "title": "Hub: Queue",
+      "command": "hub.queue",
+      "words": "inbox waiting attention decisions handoff"
+    },
+    {
       "title": "Hub: Tasks",
       "command": "hub.tasks",
       "words": "kanban board todo"

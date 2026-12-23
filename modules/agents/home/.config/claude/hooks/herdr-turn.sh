@@ -1,7 +1,9 @@
 #!/bin/sh
 # Claude hook inside herdr: labels the agent for the sidebar / hub board and sends a macOS
 # notification whose click jumps to this very agent.
-#   stop     the turn ended: "❓ <the question>" if it ends on one, else "✓ finished"
+#   stop     the turn ended: "⛔ <what blocks>" if it says it is blocked, "❓ <the question>" if it ends on one,
+#            else "✓ finished" (no notification: it waits in the hub's Queue). In the app, all it said goes
+#            to ~/.hub/handoffs/<terminal>.md, which the Queue shows.
 #   blocked  a permission prompt or question dialog is up
 # Two hosts: the Herdr app (herdr-core terminal, $HC_TERMINAL_ID) and the herdr TUI ($HERDR_ENV).
 # ponytail: TUI branch kept while sessions still run there; drop it once everything is in the app.
@@ -21,9 +23,16 @@ else
   # The last text Claude wrote this turn.
   message=$(tail -n 300 "$(printf '%s' "$input" | jq -r .transcript_path)" |
     jq -rs '[.[] | select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text] | last // ""')
+  if [ $host = app ]; then
+    mkdir -p "$HOME/.hub/handoffs"
+    printf '%s\n' "$message" >"$HOME/.hub/handoffs/$term.md"
+  fi
   # ponytail: keyword heuristic on the end of the text; a model call if it misfires often.
   ask='\?|dis-moi|tu (veux|préfères)|confirme|à toi de|ton (choix|go)|tell me|let me know|your call|should i|do you want'
-  if printf '%s' "$message" | tail -c 600 | grep -qiE "$ask"; then
+  if printf '%s' "$message" | tail -c 600 | grep -q '⛔'; then
+    title="is stuck"
+    label="⛔ $(printf '%s' "$message" | grep '⛔' | tail -n 1 | sed 's/^[-*> ]*//; s/\*\*//g; s/⛔ *//' | cut -c1-120)"
+  elif printf '%s' "$message" | tail -c 600 | grep -qiE "$ask"; then
     title="asks you"
     message=$(printf '%s' "$message" | grep -iE "$ask" | tail -n 1)
     # The question itself, so the sidebar and the hub board can show it.
@@ -33,7 +42,8 @@ else
   fi
   if [ $host = app ]; then
     # hub.ask for the board; claude.session for /hub hold (claude --resume).
-    hc label "$term" "hub.ask=$label" "claude.session=$(printf '%s' "$input" | jq -r .session_id)" >/dev/null
+    # hub.handoff stamps the saved handoff, so the Queue re-reads it.
+    hc label "$term" "hub.ask=$label" "hub.handoff=$(date +%s)" "claude.session=$(printf '%s' "$input" | jq -r .session_id)" >/dev/null
   else
     herdr pane report-metadata "$pane" --source user:claude-turn --agent claude \
       --state-label idle="$label" --state-label done="$label" >/dev/null
@@ -41,6 +51,8 @@ else
   message=$(printf '%s' "$message" | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-200)  # the line shown
 fi
 
+# A finished turn waits in the Queue: only what needs me notifies at once.
+[ "$title" = finished ] && exit 0
 # Not for the agent I'm looking at; the click focuses this agent.
 if [ $host = app ]; then
   [ "$(herdr-app status 2>/dev/null | jq -r .agent)" = "$term" ] && exit 0

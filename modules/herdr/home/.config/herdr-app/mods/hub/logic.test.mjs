@@ -163,3 +163,14 @@ test("review comments: state, wake and event", async () => {
   assert.equal(breaks({ a: { ci: "PENDING", threads: 0 } }, { ...p, threads: 0 }), null);
   assert.ok(prActions([{ ...p, isDraft: true }]).find(([l]) => l === "Mark ready")[1].includes("gh pr ready"));
 });
+
+test("queueOf: urgent first, oldest first, dismissed and working left out", async () => {
+  const { queueOf } = await import("./logic.js");
+  const a = (address, status, since, seq = 1) => ({ address, status, since, seq });
+  const labels = { q: "❓ Which bucket?", s: "⛔ blocked: no access", d: "✓ finished", w: "❓ old question" };
+  const merge = { url: "u", ci: "SUCCESS", review: "APPROVED", threads: 0, updated: 5 };
+  const draft = { url: "v", ci: "SUCCESS", review: "APPROVED", isDraft: true, updated: 1 };
+  const list = queueOf([a("d", "done", 1), a("q", "idle", 3), a("q2", "idle", 0), a("b", "blocked", 9), a("s", "idle", 4), a("w", "working", 0), a("x", "done", 2, 7)],
+    (addr) => labels[addr], { x: 7 }, [merge, draft]);
+  assert.deepEqual(list.map((i) => i.agent?.address ?? i.pr.url), ["b", "s", "q", "u", "d"]);
+});
