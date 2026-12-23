@@ -363,18 +363,19 @@ test("close: what an answer starts, once", async () => {
     d("d-4", "keep", { answer: ["a", "b"] }), d("d-5", "keep", { state: "open", answer: null }), d("d-6", "keep", { state: "withdrawn", answer: null }),
     d("d-7", "repo"), d("d-8", "unknown")];
   const due = actionsDue(all, new Set());
-  assert.deepEqual(due.map((x) => [x.claim, x.name, x.why, x.lessons]), [["d-1.5", "close-ticket", "d-1", undefined], ["d-4.5", "keep", "d-4", ["a", "b"]]]);
+  assert.deepEqual(due.map((x) => [x.claim, x.name, x.why]), [["d-1.5", "close-ticket", "d-1"], ["d-4.5", "keep", "d-4"]]);
   assert.deepEqual(actionsDue(all, new Set(["d-1.5", "d-4.5"])), []);
 });
 
 test("close: where a run stands, and what the button warns of", async () => {
-  const { followupState, doneWarning } = await import("./logic.js");
+  const { followupState, doneWarning, byAgent, chosen } = await import("./logic.js");
+  assert.deepEqual([byAgent({ closed_by: "claude:ab" }), byAgent({ closed_by: "board" }), chosen({ answer: null, answer_text: "x" })], [true, false, ["x"]]);
   const f = { name: "keep", why: "d-1", at: 1000 };
   const run = (o) => [{ name: "keep", why: "d-1", started_at: 1001, state: "ended", exit_code: 0, summary: "HUB-OK", ...o }];
   const state = (o, now = 2000) => followupState(f, run(o), now);
   assert.deepEqual(state({}), { state: "ok" });
   assert.deepEqual(state({ state: "running" }), { state: "running" });
-  assert.deepEqual(state({ summary: "Not connected." }), { state: "failed", summary: "Not connected." });
+  for (const summary of ["Not connected.", "I cannot say HUB-OK", "HUB-OK not reached"]) assert.deepEqual(state({ summary }), { state: "failed", summary });
   assert.deepEqual(state({ exit_code: 2, summary: null }), { state: "failed", summary: "exit 2" });
   assert.deepEqual(state({ state: "interrupted", exit_code: null }), { state: "failed", summary: "Interrupted." });
   assert.deepEqual(state({ started_at: 999 }), { state: "starting" }, "an earlier run is not this one");
@@ -383,23 +384,27 @@ test("close: where a run stands, and what the button warns of", async () => {
 });
 
 test("close: the runs' tools", async () => {
-  const { closeFlags, actionFlags, mcpTools, closePrompt, KEEP_TOOLS } = await import("./logic.js");
+  const { closeFlags, actionFlags, mcpTools, KEEP_TOOLS } = await import("./logic.js");
   assert.deepEqual(mcpTools("Bash mcp__jira__getJiraIssue Bash(*) mcp__x__* Edit"), ["mcp__jira__getJiraIssue"]);
   assert.equal(mcpTools(KEEP_TOOLS).length, 2);
-  assert.deepEqual(closeFlags("t-1"), ["--tools", "Bash,Read", "--setting-sources", "project,local", "--permission-mode", "dontAsk", "--strict-mcp-config",
-    "--allowedTools", "Bash(astern show t-1 *)", "Bash(astern ask t-1 *)", "Bash(gh pr view *)"]);
-  assert.ok(!closeFlags("t-1", ["mcp__j__get"]).includes("--strict-mcp-config"));
+  const flags = closeFlags();
+  const after = (f) => flags[flags.indexOf(f) + 1];
+  assert.deepEqual([after("--tools"), after("--setting-sources"), after("--permission-mode"), after("--disallowedTools")], ["Read", "project,local", "dontAsk", "mcp__*"]);
+  assert.ok(flags.includes("--strict-mcp-config") && !flags.includes("--allowedTools"));
+  const settings = JSON.parse(after("--settings"));
+  assert.ok(settings.permissions.blockReadsOutsideWorkingDirectories);
+  assert.deepEqual(Object.keys(settings), ["permissions", "hooks"]);
+  assert.match(settings.hooks.SessionStart[0].hooks[0].command, /ASTERN_TASK.*astern hook claude-code/);
   assert.deepEqual(actionFlags(["mcp__j__transition"]), ["--tools", "", "--permission-mode", "dontAsk", "--allowedTools", "mcp__j__transition"]);
-  const prompt = closePrompt("t-1", ["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/1; rm x"]);
-  assert.ok(prompt.includes("/pull/1") && !prompt.includes("rm x"));
 });
 
-test("close: a run reads an extract of the transcript in a private folder, without the terminal", async () => {
-  const { runArgs } = await import("./logic.js");
-  const { execFileSync } = await import("node:child_process");
+// The close run's script against stubs: `astern run` runs what follows `--`, `fnox` adds a secret.
+async function closeRun(reply, { code = 0 } = {}) {
+  const { closeArgs } = await import("./logic.js");
+  const { spawnSync } = await import("node:child_process");
   const fs = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const dir = fs.mkdtempSync(`${tmpdir()}/hub-run-test-`);
+  const dir = fs.mkdtempSync(`${tmpdir()}/hub-close-test-`);
   const sid = "0123abcd-0000-4000-8000-000000000000";
   fs.mkdirSync(`${dir}/tmp`);
   fs.mkdirSync(`${dir}/.claude/projects/p`, { recursive: true });
@@ -407,25 +412,57 @@ test("close: a run reads an extract of the transcript in a private folder, witho
   fs.writeFileSync(`${dir}/.claude/projects/p/${sid}.jsonl`, [line("user", "first prompt"), "not json", line("user", [{ type: "tool_result", content: "SECRET" }]),
     line("assistant", [{ type: "tool_use", input: "SECRET" }, { type: "text", text: "x".repeat(5000) }]), line("user", "skill text", { isMeta: true }),
     line("assistant", [{ type: "text", text: "last answer" }])].join("\n"));
+  fs.writeFileSync(`${dir}/reply`, reply);
   const stub = (name, body) => fs.writeFileSync(`${dir}/${name}`, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-  // Given
-  stub("astern", `echo "$@" > ${dir}/argv; cp transcript.txt ${dir}/extract 2>/dev/null; pwd > ${dir}/cwd; env | grep -cE '^(HC|HERDR)_' > ${dir}/vars; true`);
-  stub("fnox", "exit 9");
-  const env = { HOME: dir, TMPDIR: `${dir}/tmp`, PATH: `${dir}:${process.env.PATH}`, HC_TERMINAL_ID: "t1", HERDR_PANE_ID: "p" };
-  const args = runArgs({ id: "t-1", name: "close", why: "why; rm x", agent: "claude --model haiku", session: sid, prompt: "the $(prompt)", flags: ["--tools", ""] });
-  // When
-  execFileSync("zsh", ["-f", "-c", ...args.slice(1)], { env });
-  const read = (f) => fs.readFileSync(`${dir}/${f}`, "utf8");
-  // Then
-  assert.equal(read("argv"), "run t-1 --name close --why why; rm x -- fnox exec -- claude --model haiku -p the $(prompt) --tools \n");
-  const extract = read("extract");
-  assert.ok(extract.startsWith("[assistant] last answer") && extract.trimEnd().endsWith("[user] first prompt"), "the end first");
-  assert.ok(!extract.includes("SECRET") && !extract.includes("skill text") && extract.length < 3000);
-  assert.equal(read("vars"), "0\n");
-  assert.deepEqual(fs.readdirSync(`${dir}/tmp`), [], `the extract goes: ${read("cwd")}`);
+  stub("astern", `case $1 in run) while [ "$1" != -- ]; do shift; done; shift; exec "$@";; show) echo '{"id":"t-1"}';; ask) shift; printf '%s\\0' "$@" > ${dir}/ask;; esac`);
+  stub("gh", `echo "$3" >> ${dir}/gh.log; echo '{"url":"u"}'`);
+  stub("fnox", `export GH_TOKEN=secret; shift 2; exec "$@"`);
+  stub("claude", `env > ${dir}/env.log; printf '%s\\0' "$@" > ${dir}/argv; cp *.json transcript.txt ${dir}; cat ${dir}/reply; exit ${code}`);
+  const env = { HOME: dir, TMPDIR: `${dir}/tmp`, PATH: `${dir}:${process.env.PATH}`, HC_TERMINAL_ID: "t1", HERDR_PANE_ID: "p", MY_SECRET: "1", ANTHROPIC_BASE_URL: "b", ASTERN_TASK: "t-1" };
+  const args = closeArgs({ id: "t-1", why: "why; rm x", agent: "claude --model haiku", session: sid,
+    prs: ["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/1; rm x", "https://evil.example/o/r/pull/2", "--jq"] });
+  const r = spawnSync("zsh", ["-f", "-c", ...args.slice(1)], { env, encoding: "utf8" });
+  const read = (f) => (fs.existsSync(`${dir}/${f}`) ? fs.readFileSync(`${dir}/${f}`, "utf8") : null);
+  const got = { code: r.status, out: r.stdout.trim().split("\n").at(-1), err: r.stderr.trim().split("\n").at(-1), ask: read("ask")?.split("\0").slice(0, -1),
+    gh: read("gh.log"), env: read("env.log"), argv: read("argv")?.split("\0"), transcript: read("transcript.txt"), brief: read("brief.json"), left: fs.readdirSync(`${dir}/tmp`) };
   fs.rmSync(dir, { recursive: true });
-  assert.equal(runArgs({ id: "t-1; x", flags: [] }), null);
-  assert.equal(runArgs({ id: "t-1", session: "../../etc", flags: [] })[7], "");
+  return got;
+}
+
+test("close: the run gathers the sources, gives the agent no secret, and asks what it replied", async () => {
+  const got = await closeRun('```json\n["a", "-b \'quoted\' $(rm x)", "c"]\n```\n');
+  assert.deepEqual([got.code, got.out], [0, "HUB-OK"], got.err);
+  assert.deepEqual(got.ask, ["t-1", "Which lessons should be kept?", "--key", "keep", "--multi", "--option=a", "--option=-b 'quoted' $(rm x)", "--option=c"]);
+  assert.equal(got.gh, "https://github.com/o/r/pull/1\n");
+  assert.equal(got.brief, '{"id":"t-1"}\n');
+  assert.ok(got.transcript.startsWith("[assistant] last answer") && got.transcript.trimEnd().endsWith("[user] first prompt"), "the end first");
+  assert.ok(!got.transcript.includes("SECRET") && !got.transcript.includes("skill text") && got.transcript.length < 3000);
+  assert.ok(!/GH_TOKEN|MY_SECRET|HC_|HERDR_/.test(got.env), got.env);
+  assert.ok(/^ANTHROPIC_BASE_URL=b$/m.test(got.env) && /^ASTERN_TASK=t-1$/m.test(got.env));
+  assert.deepEqual(got.argv.slice(0, 3), ["--model", "haiku", "-p"]);
+  assert.ok(got.argv.includes("--strict-mcp-config"));
+  assert.deepEqual(got.left, [], "the folder goes");
+});
+
+test("close: a reply that is not 3 to 7 clean lines asks nothing and fails with its last line", async () => {
+  const bad = ['Here you go: ["a","b","c"]', '["a","b"]', JSON.stringify(Array(8).fill("x")), '["a","b\\nc","d"]', '["a","\\u001b[2J","d"]', '["a","b","a\\u202eb"]',
+    JSON.stringify(["a", "b", "x".repeat(201)]), '["a","b","  "]', '["a","b",3]', '{"lessons":[]}', '["a","b","c"] ["d"]', ""];
+  for (const reply of bad) {
+    const got = await closeRun(reply);
+    assert.deepEqual([got.ask, got.code], [undefined, 1], reply);
+    assert.match(got.err, /^close: not the lessons/, reply);
+  }
+  const none = await closeRun("[]");
+  assert.deepEqual([none.code, none.out, none.ask], [0, "HUB-OK", undefined]);
+  const failed = await closeRun('["a","b","c"]', { code: 2 });
+  assert.deepEqual([failed.code, failed.ask], [1, undefined]);
+  assert.match(failed.err, /agent failed \(2\)/);
+});
+
+test("close: ids and session ids are checked before the shell sees them", async () => {
+  const { closeArgs, runArgs } = await import("./logic.js");
+  assert.deepEqual([closeArgs({ id: "t-1; x" }), runArgs({ id: "d-1", flags: [] })], [null, null]);
+  assert.equal(closeArgs({ id: "t-1", session: "../../etc" })[6], "");
 });
 
 test("close: a linked pull request is the task's", () => {

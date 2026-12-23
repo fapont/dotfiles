@@ -3,7 +3,7 @@
 import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
 import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, isOwned, keepTasks, foldersOf, NO_REPO,
   PR_URL, ticketToClose, closeQuestion, isCloseQuestion, actionsDue, followupState, doneWarning, mcpTools, KEEP_TOOLS,
-  closePrompt, keepPrompt, ticketPrompt, closeFlags, actionFlags, runArgs } from "./logic.js";
+  byAgent, chosen, wantsAction, keepPrompt, ticketPrompt, actionFlags, runArgs, closeArgs } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
@@ -179,6 +179,9 @@ const astern = async (...args) => {
   return r;
 };
 
+// Answers given in the app are mine, even when it was launched from a Claude session.
+const BY_ME = "--author=board";
+
 // False when the text was not captured, so that the field gets it back.
 export async function addTask(text) {
   const r = await astern("add", "--json", "--", text);
@@ -242,7 +245,7 @@ export async function answerRepo(decision, answer, { free = false } = {}) {
     await settleRepos();
     return false;
   }
-  const r = await astern("answer", decision.id, ...(free ? [`--text=${answer}`] : ["--", answer]));
+  const r = await astern("answer", decision.id, BY_ME, ...(free ? [`--text=${answer}`] : ["--", answer]));
   if (r.code !== 0) failed(`${decision.task}: not answered`, r);
   await reloadTasks();
   return r.code === 0;
@@ -276,25 +279,37 @@ const same = (x, f) => x.task === f.task && x.name === f.name && x.why === f.why
 export const forget = (f) => setFollowups((l) => l.filter((x) => !same(x, f)));
 const patch = (f, p) => setFollowups((l) => l.map((x) => (same(x, f) && x.at === f.at ? { ...x, ...p } : x)));
 
+// The task's linked PRs that are open and not among `known`, each looked up by its URL. Throws when one's state
+// cannot be told.
+async function linkedOpenPrs(links, known) {
+  const out = [];
+  for (const url of links.filter((u) => !known.some((p) => p.url === u))) {
+    if (!PR_URL.test(url)) throw new Error(`the state of ${url} cannot be told`);
+    const p = await json("gh", ["pr", "view", url, "--json", "state,title,headRefName"]);
+    if (p.state === "OPEN") out.push({ url, title: p.title, branch: p.headRefName });
+  }
+  return out;
+}
+
 // What the Done button says before its second click: an open PR, uncommitted work in the task's worktree.
 export async function closeWarning(t) {
   const d = data();
+  let open = prsOf(t, d).length;
+  let known = d?.gh !== false;
+  if (!open) await linkedOpenPrs(t.prLinks ?? [], d?.merged ?? []).then((l) => (open = l.length), () => (known = false));
   let dirty = false;
-  try {
-    const a = agentOf(t);
-    const g = a && JSON.parse((await sh("hc", ["get", a.address, "--json"])).stdout);
-    const cwd = g?.foreground?.cwd ?? g?.cwd;
-    for (const dir of cwd ? [cwd] : t.repos.map((r) => `${home()}/Doctolib/${r}`)) {
-      const tree = await worktreeOf(dir, [t.branch]);
-      if (!tree) continue;
-      const s = await sh("git", ["-C", tree, "status", "--porcelain"]);
-      if (s.code !== 0) throw new Error(s.stderr);
-      dirty ||= Boolean(s.stdout.trim());
-    }
-  } catch {
-    dirty = null;
+  let unread = false;
+  const a = agentOf(t);
+  const g = a && (await sh("hc", ["get", a.address, "--json"]).then((r) => JSON.parse(r.stdout)).catch(() => null));
+  const cwd = g?.foreground?.cwd ?? g?.cwd;
+  unread = Boolean(a) && !cwd;
+  for (const dir of cwd ? [cwd] : t.repos.map((r) => `${home()}/Doctolib/${r}`)) {
+    const tree = await worktreeOf(dir, [t.branch]).catch(() => null);
+    const s = tree && (await sh("git", ["-C", tree, "status", "--porcelain"]).catch(() => null));
+    if (s?.code === 0) dirty ||= Boolean(s.stdout.trim());
+    else unread ||= Boolean(t.repos.length || t.branch);
   }
-  return doneWarning(prsOf(t, d).length, d?.gh !== false, dirty);
+  return doneWarning(open, known, dirty || (unread ? null : false));
 }
 
 export async function closeTask(t) {
@@ -304,66 +319,120 @@ export async function closeTask(t) {
   // Read before the space goes: its terminal holds the session id.
   const a = agentOf(t);
   const session = a && terminals().find((x) => x.address === a.address)?.labels?.["claude.session"];
+  const prs = [...prsOf(t), ...(data()?.merged ?? []).filter((pr) => isTaskPr(t, pr))].map((pr) => pr.url);
+  // Recorded before the move: should the app quit, they still show and can be run.
+  const f = { task: t.id, name: "close", why: "closed from the board", session, prs: [...new Set([...prs, ...(t.refs ?? []).filter((u) => PR_URL.test(u))])] };
+  follow(f);
+  setUnasked((l) => [...l.filter((x) => x !== t.id), t.id]);
   const moved = await astern("move", t.id, "concluded");
-  if (moved.code !== 0) return failed(`${t.id} not closed`, moved);
+  if (moved.code !== 0) {
+    forget(f);
+    setUnasked((l) => l.filter((x) => x !== t.id));
+    return failed(`${t.id} not closed`, moved);
+  }
   if (t.herdr) {
     const r = await sh("herdr-app", ["do", "space.close", JSON.stringify({ id: t.herdr, confirmed: true })])
       .catch((e) => ({ code: 127, stderr: String(e.message ?? e) }));
     if (r.code !== 0) failed(`${t.id} is concluded, but its space did not close`, r);
   }
   await loadTasks();
-  const prs = [...prsOf(t), ...(data()?.merged ?? []).filter((pr) => isTaskPr(t, pr))].map((pr) => pr.url);
-  await startRun({ task: t.id, name: "close", why: "closed from the board", session, prs: [...new Set([...prs, ...t.refs.filter((u) => PR_URL.test(u))])] });
-  await askTicket(t.id);
+  await startRun(f);
+  await settleAsks();
 }
 
-// Read afresh, before asking and again before acting: the ticket, who shares it, my open PRs. Throws when unknown.
+// Read afresh, before asking and again before acting: the task, who shares its ticket, my open PRs and its linked
+// ones. Throws when unknown.
 async function checkTicket(id) {
   const [shown, open, gh] = await Promise.all([json("astern", ["show", id, "--json"]), json("astern", ["list", "--json"]),
     json("gh", ["api", "graphql", "-f", `query={ search(query: "is:pr is:open author:@me archived:false", type: ISSUE, first: 100) { nodes { ... on PullRequest { title url headRefName } } } }`])]);
+  const task = fromAstern(shown);
   const prs = gh.data.search.nodes.map((p) => ({ title: p.title, url: p.url, branch: p.headRefName }));
-  return ticketToClose(fromAstern(shown), open.map(fromAstern), prs);
+  if (task.jira) prs.push(...await linkedOpenPrs(task.prLinks, prs));
+  return ticketToClose(task, open.map(fromAstern), prs);
 }
 
-async function askTicket(id) {
+// Closed tasks whose ticket question is still to be asked: GitHub or astern did not answer, or the app quit.
+const setUnasked = (f) => setShared("hub.unasked", f(shared("hub.unasked") ?? []));
+let asking = false;
+export async function settleAsks() {
+  if (asking) return;
+  asking = true;
   try {
+    for (const id of shared("hub.unasked") ?? []) await askTicket(id);
+  } finally {
+    asking = false;
+  }
+}
+
+const warned = new Set();
+async function askTicket(id) {
+  const settled = () => setUnasked((l) => l.filter((x) => x !== id));
+  try {
+    const { status } = await json("astern", ["show", id, "--json"]);
+    if (status === "dropped") return settled();
+    // Not closed yet, or no longer: kept for when it is.
+    if (status !== "concluded") return;
     const { key, why } = await checkTicket(id);
-    if (!key) return why && notify({ title: `${id}: ticket left open`, body: why });
-    const r = await astern("ask", id, closeQuestion(key), "--key", "close-ticket", "--option=yes", "--option=no");
+    if (!key) {
+      settled();
+      return why && notify({ title: `${id}: ticket left open`, body: why });
+    }
+    const r = await astern("ask", id, closeQuestion(key), "--key", "close-ticket", "--option=yes", "--option=no", "--json");
     if (r.code !== 0) return failed(`${id}: ${key} not asked`, r);
+    settled();
+    if (JSON.parse(r.stdout).differs) notify({ title: `${id}: ${key} not asked`, body: "Another question already waits under close-ticket.", level: "warning" });
     await reloadTasks();
   } catch (e) {
+    // Retried at every refresh: said once per reason.
+    if (warned.has(`${id} ${e.message}`)) return;
+    warned.add(`${id} ${e.message}`);
     notify({ title: `${id}: ticket left open, not asked`, body: String(e.message ?? e).slice(0, 200), level: "warning" });
   }
 }
 
+const follow = (f) => {
+  const entry = { ...f, at: Date.now(), state: "starting", summary: "" };
+  setFollowups((l) => [...l.filter((x) => !same(x, f)), entry]);
+  return entry;
+};
+
 // Starts a run in a terminal of its own, with no space, and follows it (pollFollowups). `f`: { task, name, why, … }.
+// Whatever asked for it is checked again here: the task still closed, the answer still a person's.
 async function startRun(f) {
-  f = { ...f, at: Date.now(), state: "starting", summary: "" };
-  setFollowups((l) => [...l.filter((x) => !same(x, f)), f]);
+  f = follow(f);
   const fail = (summary) => patch(f, { state: "failed", summary });
+  const drop = (title, body) => {
+    forget(f);
+    notify({ title, body, level: "warning" });
+  };
   try {
-    let prompt, flags;
-    if (f.name === "close") {
-      const read = mcpTools(await setting("close_read_tools"));
-      prompt = closePrompt(f.task, f.prs, read);
-      flags = closeFlags(f.task, read);
-    } else if (f.name === "keep") {
-      prompt = keepPrompt(f.task, f.lessons);
-      flags = actionFlags(mcpTools((await setting("keep_tools")) || KEEP_TOOLS));
-    } else {
-      const { key, why } = await checkTicket(f.task);
-      const d = (await json("astern", ["decisions", f.task, "--json"])).find((x) => x.id === f.why);
-      if (!key || !d || !isCloseQuestion(d, key)) {
-        forget(f);
-        return notify({ title: `${f.task}: ticket not closed`, body: why || "The answered question is not the board's.", level: "warning" });
-      }
-      const tool = mcpTools(await setting("close_ticket_tool"));
-      if (tool.length !== 1) return fail(`Set close_ticket_tool in ~/.hub/state.yaml, or close ${key} yourself.`);
-      prompt = ticketPrompt(key);
-      flags = actionFlags(tool);
+    if ((await json("astern", ["show", f.task, "--json"])).status !== "concluded") return drop(`${f.task}: ${f.name} not run`, "The task is not closed.");
+    let d;
+    if (f.name !== "close") {
+      d = (await json("astern", ["decisions", f.task, "--json"])).find((x) => x.id === f.why);
+      if (!d || !wantsAction(d)) return drop(`${f.task}: ${f.name} not run`, "Its question is no longer answered so.");
+      if (byAgent(d)) return drop(`${f.task}: ${f.name} not run`, "Answered by an agent: only your own answer counts.");
     }
-    const args = runArgs({ id: f.task, name: f.name, why: f.why, agent: await setting("agent"), session: f.session, prompt, flags });
+    const agent = await setting("agent");
+    let args;
+    if (f.name === "close") args = closeArgs({ id: f.task, why: f.why, agent, session: f.session, prs: f.prs });
+    else {
+      let prompt, flags;
+      if (f.name === "keep") {
+        const lessons = chosen(d);
+        patch(f, { lessons });
+        prompt = keepPrompt(f.task, lessons);
+        flags = actionFlags(mcpTools((await setting("keep_tools")) || KEEP_TOOLS));
+      } else {
+        const { key, why } = await checkTicket(f.task);
+        if (!key || !isCloseQuestion(d, key)) return drop(`${f.task}: ticket not closed`, why || "The answered question is not the board's.");
+        const tool = mcpTools(await setting("close_ticket_tool"));
+        if (tool.length !== 1) return fail(`Set close_ticket_tool in ~/.hub/state.yaml, or close ${key} yourself.`);
+        prompt = ticketPrompt(key);
+        flags = actionFlags(tool);
+      }
+      args = runArgs({ id: f.task, name: f.name, why: f.why, agent, prompt, flags });
+    }
     const r = await sh("hc", ["run", "--bg", "--no-parent", "--no-notify", "--rm", "--json", "--label", `hub.run=${f.name}`,
       "--cwd", home(), "--", "zsh", ...args]);
     if (r.code !== 0) fail(errorLine(r));
@@ -376,19 +445,30 @@ async function startRun(f) {
 const CLAIMS = () => `${home()}/.hub/claims`;
 async function claim(name) {
   await sh("mkdir", ["-p", CLAIMS()]);
-  return (await sh("mkdir", [`${CLAIMS()}/${name}`])).code === 0;
+  const dir = `${CLAIMS()}/${name}`;
+  const r = await sh("mkdir", [dir]);
+  if (r.code === 0) return true;
+  if ((await sh("test", ["-d", dir])).code !== 0) failed("hub: an answer was not acted on", r);
+  return false;
 }
 
-// Starts what the answers ask for, wherever they were given.
+// Starts what my answers ask for, wherever they were given.
 export async function settleDecisions() {
   const d = data();
   if (!d?.astern || d.old || !d.decisions || !actionsDue(d.decisions, new Set()).length) return;
   const claimed = new Set((await sh("ls", [CLAIMS()]).catch(() => null))?.stdout.split("\n"));
-  for (const { claim: name, decision, ...f } of actionsDue(d.decisions, claimed)) if (await claim(name)) await startRun(f);
+  for (const { claim: name, decision: _, ...f } of actionsDue(d.decisions, claimed)) {
+    if (await claim(name)) await startRun(f);
+  }
 }
 
 export async function runAgain(f) {
-  if (await claim(`again.${f.task}.${f.name}.${f.at}`)) await startRun(f);
+  if (!(await claim(`again.${f.task}.${f.name}.${f.at}`))) return;
+  // A close that never got as far as its ticket question asks it now.
+  if (f.name === "close" && !(await json("astern", ["decisions", f.task, "--key", "close-ticket", "--json"])).length)
+    setUnasked((l) => [...l.filter((x) => x !== f.task), f.task]);
+  await startRun(f);
+  await settleAsks();
 }
 
 // How many runs are going, and where the board's own stand.
@@ -409,7 +489,7 @@ export async function pollFollowups() {
 }
 
 export async function answerDecision(decision, answers, { free = false } = {}) {
-  const r = await astern("answer", decision.id, ...(free ? [`--text=${answers[0]}`] : ["--", ...answers]));
+  const r = await astern("answer", decision.id, BY_ME, ...(free ? [`--text=${answers[0]}`] : ["--", ...answers]));
   if (r.code !== 0) failed(`${decision.task}: not answered`, r);
   await reloadTasks();
   return r.code === 0;
