@@ -285,3 +285,103 @@ test("done button: a tree that cannot be read is said, not taken as clean", asyn
   // Then
   assert.equal(warning, "tree unchecked");
 });
+
+test("run again: a failed read is said and claims nothing", async () => {
+  // Given
+  const w = world();
+  w.task.status = "concluded";
+  seed(w);
+  const exec = w.exec;
+  w.exec = (cmd, args) => (cmd === "astern" && args[0] === "decisions" ? Promise.resolve(no("daemon unreachable", 5)) : exec(cmd, args));
+  const failed = { task: "t-1", name: "close", why: "closed from the board", at: 1, state: "failed", prs: [] };
+  // When
+  await hub.runAgain(failed);
+  // Then
+  assert.deepEqual([[...w.dirs], w.runs], [[], []]);
+  assert.ok(w.notes.some((n) => /daemon unreachable/.test(n)));
+});
+
+test("ticket: a linked PR in an unknown state keeps the question back", async () => {
+  // Given
+  const w = world();
+  w.task.links.push({ kind: "pr", value: LINK });
+  w.linked.state = "SOMETHING";
+  seed(w);
+  // When
+  await hub.closeTask(shown(w));
+  // Then
+  assert.deepEqual([w.asks, w.store["hub.unasked"]], [[], ["t-1"]]);
+});
+
+test("ticket: a linked PR that cannot be read shows once, dismissable, and is not waited for", async () => {
+  // Given
+  const w = world();
+  w.task.links.push({ kind: "pr", value: LINK });
+  const exec = w.exec;
+  w.exec = (cmd, args) => (cmd === "gh" && args[1] === "view" ? Promise.resolve(no("GraphQL: Could not resolve to a PullRequest with the number of 9.")) : exec(cmd, args));
+  seed(w);
+  await hub.closeTask(shown(w));
+  // When
+  await hub.settleAsks();
+  // Then
+  assert.deepEqual([w.asks, w.store["hub.unasked"]], [[], []]);
+  const row = hub.followups().filter((f) => f.name === "ticket");
+  assert.equal(row.length, 1);
+  assert.match(row[0].summary, /pull\/9/);
+  assert.equal(row[0].state, "failed");
+  // Run again asks, once the link reads.
+  w.exec = exec;
+  await hub.runAgain(row[0]);
+  assert.deepEqual([w.asks.length, hub.followups().filter((f) => f.name === "ticket")], [1, []]);
+});
+
+test("claim: the same failure is said once", async () => {
+  // Given
+  const w = world();
+  w.task.status = "concluded";
+  w.mkdirError = "Read-only file system";
+  w.decisions.push(answered("keep", { id: "d-77", answer: ["a"] }));
+  seed(w);
+  // When
+  await hub.settleDecisions();
+  await hub.settleDecisions();
+  // Then
+  assert.equal(w.notes.filter((n) => /Read-only/.test(n)).length, 1);
+});
+
+test("answer: given on the board, it is recorded as mine", async () => {
+  // Given
+  const w = world();
+  seed(w);
+  const calls = [];
+  const exec = w.exec;
+  w.exec = (cmd, args) => (args[0] === "answer" && calls.push(args), exec(cmd, args));
+  // When
+  await hub.answerDecision({ id: "d-1", task: "t-1" }, ["yes"]);
+  await hub.answerDecision({ id: "d-2", task: "t-1" }, ["typed"], { free: true });
+  // Then
+  assert.deepEqual(calls, [["answer", "d-1", "--author=board", "--", "yes"], ["answer", "d-2", "--author=board", "--text=typed"]]);
+});
+
+test("done button: an open linked PR is said", async () => {
+  // Given
+  const w = world();
+  w.linked.state = "OPEN";
+  seed(w);
+  // When
+  const warning = await hub.closeWarning({ ...shown(w), repos: [], branch: undefined, prLinks: [LINK] });
+  // Then
+  assert.equal(warning, "open PR");
+});
+
+test("done button: an agent whose folder is unknown leaves the tree unchecked", async () => {
+  // Given
+  const w = world();
+  const exec = w.exec;
+  w.exec = (cmd, args) => (cmd === "hc" ? Promise.resolve(no("no such terminal")) : exec(cmd, args));
+  seed(w);
+  // When
+  const warning = await hub.closeWarning({ ...shown(w), repos: [], branch: "b" });
+  // Then
+  assert.equal(warning, "tree unchecked");
+});

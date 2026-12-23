@@ -279,14 +279,20 @@ const same = (x, f) => x.task === f.task && x.name === f.name && x.why === f.why
 export const forget = (f) => setFollowups((l) => l.filter((x) => !same(x, f)));
 const patch = (f, p) => setFollowups((l) => l.map((x) => (same(x, f) && x.at === f.at ? { ...x, ...p } : x)));
 
+const gone = (url) => Object.assign(new Error(`the linked ${url} cannot be read`), { gone: true });
+
 // The task's linked PRs that are open and not among `known`, each looked up by its URL. Throws when one's state
 // cannot be told.
 async function linkedOpenPrs(links, known) {
   const out = [];
   for (const url of links.filter((u) => !known.some((p) => p.url === u))) {
-    if (!PR_URL.test(url)) throw new Error(`the state of ${url} cannot be told`);
-    const p = await json("gh", ["pr", "view", url, "--json", "state,title,headRefName"]);
+    if (!PR_URL.test(url)) throw gone(url);
+    const p = await json("gh", ["pr", "view", url, "--json", "state,title,headRefName"]).catch((e) => {
+      // Deleted or not visible to me: waiting would not change it.
+      throw /Could not resolve to a/.test(e.message) ? gone(url) : e;
+    });
     if (p.state === "OPEN") out.push({ url, title: p.title, branch: p.headRefName });
+    else if (p.state !== "MERGED" && p.state !== "CLOSED") throw new Error(`the state of ${url} cannot be told`);
   }
   return out;
 }
@@ -383,6 +389,13 @@ async function askTicket(id) {
     if (JSON.parse(r.stdout).differs) notify({ title: `${id}: ${key} not asked`, body: "Another question already waits under close-ticket.", level: "warning" });
     await reloadTasks();
   } catch (e) {
+    // Never readable: a row in the Queue, to dismiss once the ticket is seen to, or to run again once unlinked.
+    if (e.gone) {
+      settled();
+      const f = follow({ task: id, name: "ticket", why: "linked pull request" });
+      patch(f, { state: "failed", summary: `Ticket not asked: ${e.message}. Close it yourself, or unlink and run again.` });
+      return notify({ title: `${id}: ticket left open, not asked`, body: e.message.slice(0, 200), level: "warning" });
+    }
     // Retried at every refresh: said once per reason.
     if (warned.has(`${id} ${e.message}`)) return;
     warned.add(`${id} ${e.message}`);
@@ -448,7 +461,11 @@ async function claim(name) {
   const dir = `${CLAIMS()}/${name}`;
   const r = await sh("mkdir", [dir]);
   if (r.code === 0) return true;
-  if ((await sh("test", ["-d", dir])).code !== 0) failed("hub: an answer was not acted on", r);
+  // Retried at every refresh: said once.
+  if ((await sh("test", ["-d", dir])).code !== 0 && !warned.has(dir)) {
+    warned.add(dir);
+    failed("hub: an answer was not acted on", r);
+  }
   return false;
 }
 
@@ -463,10 +480,22 @@ export async function settleDecisions() {
 }
 
 export async function runAgain(f) {
-  if (!(await claim(`again.${f.task}.${f.name}.${f.at}`))) return;
-  // A close that never got as far as its ticket question asks it now.
-  if (f.name === "close" && !(await json("astern", ["decisions", f.task, "--key", "close-ticket", "--json"])).length)
+  // The ticket question kept back by a link that could not be read.
+  if (f.name === "ticket") {
+    forget(f);
     setUnasked((l) => [...l.filter((x) => x !== f.task), f.task]);
+    return settleAsks();
+  }
+  // A close that never got as far as its ticket question asks it now. Read before claiming: a failure here must
+  // leave the button working.
+  let unasked = false;
+  try {
+    unasked = f.name === "close" && !(await json("astern", ["decisions", f.task, "--key", "close-ticket", "--json"])).length;
+  } catch (e) {
+    return notify({ title: `${f.task}: not run again`, body: String(e.message ?? e).slice(0, 200), level: "error" });
+  }
+  if (!(await claim(`again.${f.task}.${f.name}.${f.at}`))) return;
+  if (unasked) setUnasked((l) => [...l.filter((x) => x !== f.task), f.task]);
   await startRun(f);
   await settleAsks();
 }
