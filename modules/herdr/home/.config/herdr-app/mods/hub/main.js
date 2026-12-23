@@ -11,7 +11,7 @@
 import { View } from "gpui-kit";
 import { agents, focused, setShared, shared, setBadge, notify, props, checking, window, nextCommand, layout, run, hc as hcRun } from "herdr";
 import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor, keepTasks, pollEvery } from "./logic.js";
-import { resolveBins, fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, sh, KEEP_RUNS } from "./data.js";
+import { fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, sh, KEEP_RUNS } from "./data.js";
 import { CI, REVIEW } from "./ui.js";
 import { side, centerPage, counts, find } from "./side.js";
 import { pages } from "./pages.js";
@@ -52,10 +52,7 @@ class Hub extends View {
 
   refresh(cx) {
     cx.spawn(async (cx) => {
-      // Looked up again at each start and after astern fails: the paths hold a version, which an update leaves behind.
-      if (!this.binsFresh) await resolveBins().catch(() => {});
       let d = await fetchData();
-      this.binsFresh = d.astern;
       d.agentBranches = await readAgentBranches().catch(() => ({}));
       // GitHub failed (a 502, offline): keep what it said last time rather than empty lists.
       const prev = data();

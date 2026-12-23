@@ -8,12 +8,18 @@ export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 // The app's programs get a bare PATH: mise's tools are looked up in an interactive zsh
 // (where mise is activated) and shared with every copy as absolute paths. The app keeps them on disk.
 export const bin = (name) => shared("hub.bin")?.[name] ?? name;
-export async function resolveBins() {
+async function resolveBins() {
   const r = await exec("zsh", ["-lic", 'for b in astern yq gh hc git wt; do print -r -- "$b=$(whence -p $b)"; done'], { timeout: 20_000 });
   setShared("hub.bin", Object.fromEntries(r.stdout.split("\n").map((l) => l.split("=")).filter(([k, v]) => k && v)));
 }
 
+// Looked up at each start and again after astern fails: the paths hold a version, which an update leaves behind.
+// Not in `shared`: the app keeps that on disk, so an old lookup would pass for this start's.
+let bins = null;
+export const freshBins = () => (bins ??= resolveBins().catch(() => {}));
+
 export async function sh(cmd, args, opts = {}) {
+  if (cmd === "astern") await freshBins();
   return exec(bin(cmd), args, { timeout: 30_000, ...opts });
 }
 async function json(cmd, args) {
@@ -62,12 +68,14 @@ async function fetchTasks() {
       closed: all.filter((t) => !SHOWN.includes(t.status)).map((t) => t.id), decisions: asked.code === 0 ? JSON.parse(asked.stdout) : null,
       astern: true, old, notice: old ? OLD_ASTERN : null, tasksAt };
   } catch (e) {
+    bins = null;
     return { tasks: [], done: [], closed: [], decisions: null, astern: false, old: false, tasksAt,
       notice: `Tasks unavailable (${String(e.message ?? e)}). Is astern installed? mise bootstrap` };
   }
 }
 
 export async function fetchData() {
+  await freshBins();
   const errors = [];
   const settle = (p, empty) => p.catch((e) => (errors.push(String(e.message ?? e)), empty));
   const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
@@ -163,8 +171,9 @@ export async function reloadTasks() {
 
 const failed = (title, r) => notify({ title, body: errorLine(r).slice(0, 200), level: "error" });
 const astern = async (...args) => {
-  if (!shared("hub.bin")?.astern) await resolveBins().catch(() => {});
-  return sh("astern", args).catch((e) => ({ code: 127, stderr: String(e.message ?? e) }));
+  const r = await sh("astern", args).catch((e) => ({ code: 127, stderr: String(e.message ?? e) }));
+  if (r.code !== 0) bins = null;
+  return r;
 };
 
 // False when the text was not captured, so that the field gets it back.
