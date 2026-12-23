@@ -20,8 +20,10 @@ if [ "$1" = blocked ]; then
   [ $host = tui ] && herdr pane report-metadata "$pane" --source user:claude-notify --agent claude --state-label blocked="$message" >/dev/null
   title="needs your permission"
 else
-  # The last text Claude wrote this turn.
-  message=$(tail -n 300 "$(printf '%s' "$input" | jq -r .transcript_path)" |
+  # The last text Claude wrote this turn. From the hook's input: the transcript may not hold it yet
+  # (a question then read as finished). The transcript is for a Claude that doesn't send it.
+  message=$(printf '%s' "$input" | jq -r '.last_assistant_message // ""')
+  [ -n "$message" ] || message=$(tail -n 300 "$(printf '%s' "$input" | jq -r .transcript_path)" |
     jq -rs '[.[] | select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text] | last // ""')
   if [ $host = app ]; then
     mkdir -p "$HOME/.hub/handoffs"
