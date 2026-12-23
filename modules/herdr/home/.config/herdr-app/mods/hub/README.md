@@ -128,7 +128,10 @@ a proxy URL with its password if it has one, and astern's token in the logs expo
 
 For the task shown in the center, an icon rail switches between:
 
-- **Brief**: the task's brief and its hold note (`astern show <id> --json`).
+- **Brief**: the task's brief and its hold note (`astern show <id> --json`), and its **Activity**: runs, decisions and
+  moves (`astern log <id> --json`), newest first, the last 50 rows, runs of one name in a row as one. Read only for that
+  task while Activity is shown (each click, then every minute): `log` slows down with thousands of runs. A run with no
+  end shows as `not ended` (running or interrupted).
 - **Review**: its PRs' unresolved review threads and reviews, sent back to its agent as one message.
 - **PRs**: its PRs, their CI checks (running, failed, passed), their place in the merge queue (`In merge queue · 2`, red when its queue checks fail), and the action they need (Fix CI, Resolve conflicts, Address review, Mark ready, Merge).
 - **Changes**: the agent's diff (local, branch or PR), commented line by line, then sent to the agent as one review.

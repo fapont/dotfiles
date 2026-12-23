@@ -629,3 +629,23 @@ test("routines: a stopped run is not started again", async () => {
     assert.ok(got.code !== 0 || got.signal, why);
   }
 });
+
+test("activity: newest first, bounded, runs of one name in a row as one, one line each", async () => {
+  const { activity } = await import("./logic.js");
+  const e = (seq, kind, data) => ({ seq, at: seq, kind, data });
+  const rows = activity([
+    e(1, "captured", {}), e(2, "moved", { from: "captured", to: "ready" }), e(3, "edited", { brief: "x" }),
+    e(4, "run_started", { run: "r-1", name: "fix", why: "ci-failed k#1" }), e(5, "run_ended", { run: "r-1", exit_code: 0, summary: "old" }),
+    e(6, "run_started", { run: "r-2", name: "fix" }), e(7, "run_ended", { run: "r-2", exit_code: 2, summary: "no\u001b[2J\nway" }),
+    e(8, "asked", { decision: "d-1", question: "Keep?" }), e(9, "answered", { decision: "d-1", answer: ["a", "b"] }),
+    e(10, "run_started", { run: "r-3", name: "fix", why: "by hand" }),
+  ]);
+  assert.deepEqual(rows.map((r) => [r.title, r.times, r.state, r.detail]), [
+    ["fix", 1, "not ended", "by hand"],
+    ["Answered: a, b", undefined, undefined, "Keep?"], ["Asked", undefined, undefined, "Keep?"],
+    ["fix", 2, "exit 2", "no [2J way"],
+    ["captured → ready", undefined, undefined, ""], ["Captured", undefined, undefined, ""],
+  ]);
+  assert.equal(activity(Array.from({ length: 80 }, (_, i) => e(i, "held", { reason: "r" }))).length, 50);
+  assert.deepEqual(activity(null), []);
+});

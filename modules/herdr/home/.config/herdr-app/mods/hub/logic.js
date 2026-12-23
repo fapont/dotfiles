@@ -330,6 +330,39 @@ export function routineArgs({ astern, id, name, why, cmd }) {
 // A run a routine made for a pull request, told by its reason: the board's own never have such a one.
 export const isRoutineRun = (run) => EVENTS.some((e) => run.why?.startsWith(`${e} `)) && /#\d+$/.test(run.why);
 
+// ---- A task's activity, from `astern log --json`: runs, decisions and moves, newest first, runs of one name in a row
+// as one. Every text in it is from outside: shown as plain text, one line.
+export function activity(events, max = 50) {
+  const list = Array.isArray(events) ? events : [];
+  const ends = new Map(list.filter((e) => e.kind === "run_ended").map((e) => [e.data?.run, e.data]));
+  const questions = new Map(list.filter((e) => e.kind === "asked").map((e) => [e.data?.decision, e.data?.question]));
+  const rows = [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const { seq, at, kind, data = {} } = list[i];
+    let row;
+    if (kind === "run_started") {
+      const last = rows.at(-1);
+      if (last && last.name === data.name) {
+        last.times++;
+        continue;
+      }
+      const end = ends.get(data.run);
+      row = { type: "run", name: data.name, times: 1, title: data.name, state: end ? `exit ${end.exit_code}` : "not ended",
+        failed: Boolean(end && end.exit_code !== 0), detail: end?.summary ?? data.why };
+    } else if (["asked", "answered", "withdrawn"].includes(kind)) {
+      const answer = data.answer?.join(", ") ?? data.answer_text;
+      row = { type: "decision", title: kind === "asked" ? "Asked" : kind === "answered" ? `Answered: ${answer ?? ""}` : "Withdrawn",
+        detail: data.question ?? questions.get(data.decision) };
+    } else if (["captured", "moved", "held", "resumed"].includes(kind)) {
+      row = { type: "move", title: kind === "moved" ? `${data.from} → ${data.to}` : kind === "held" ? "On hold" : kind === "resumed" ? "Resumed" : "Captured",
+        detail: kind === "captured" ? "" : data.reason };
+    } else continue;
+    if (rows.length === max) break;
+    rows.push({ ...row, seq, at, title: oneLine(row.title), detail: oneLine(row.detail) });
+  }
+  return rows;
+}
+
 // Printed by a login shell's command before its own work: what stderr held until then is the shell's startup noise.
 export const RUN_MARK = "--hub-run--";
 
