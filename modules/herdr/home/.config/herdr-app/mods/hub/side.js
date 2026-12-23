@@ -4,7 +4,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, Popup } from "gpui-base";
 import { agents, terminals, spaces, focused, theme, shared, layout, run } from "herdr";
 import { ago } from "./logic.js";
-import { data, needs, ask, prsOf, changedAt, dismiss, say, press, show, focusAgent, SHOWN, runsOf } from "./data.js";
+import { data, needs, queue, ask, prsOf, changedAt, dismiss, say, press, show, focusAgent, SHOWN, runsOf } from "./data.js";
 import { GLYPH, heading, lines, tint } from "./ui.js";
 
 export const find = (node, id) => (node?.id === id ? node : (node?.children ?? []).map((c) => find(c, id)).find(Boolean));
@@ -19,6 +19,7 @@ export function counts() {
   const all = agents();
   return {
     needs: needs().length,
+    queue: queue(d).length,
     working: all.filter((a) => a.status === "working").length,
     idle: all.filter((a) => a.status === "idle").length,
     done: all.filter((a) => a.status === "done").length,
@@ -61,9 +62,10 @@ export const side = {
         .child(div().text_size(10).text_color(on ? t.foreground : t.dim).child(label));
     };
     return h_flex().id("hub-rail").size_full().px(10).gap(4).items_center().bg(t.chrome)
+      .child(item("queue", "⚑", "Queue", c.queue, c.needs ? "blocked" : "done"))
       .child(item("tasks", "▦", "Tasks", c.tasks, "muted"))
       .child(item("routines", "↻", "Routines", c.routinesFailed, "blocked"))
-      .child(item("work", "▣", "Work", c.needs, "blocked"));
+      .child(item("work", "▣", "Work", 0, "blocked"));
   },
 
   // What a waiting agent asks, in a card over its row on hover: the question, its choices (Claude's own dialog
@@ -72,7 +74,7 @@ export const side = {
     const t = theme();
     const blocked = a.status === "blocked";
     const report = terminals().find((x) => x.address === a.address)?.report;
-    const question = blocked ? report?.msg || "Needs your permission" : (ask(a.address) ?? "").replace(/^❓ ?/, "");
+    const question = blocked ? report?.msg || "Needs your permission" : (ask(a.address) ?? "").replace(/^(❓|⛔) ?/u, "");
     const opts = shared("hub.opts")?.[a.address];
     const options = blocked && opts?.seq === a.seq ? opts.options : [];
     // Reply boxes come from a pool made in init (state can't be created while rendering).
@@ -83,7 +85,7 @@ export const side = {
       .bg(t.popover).border_1().border_color(tint(t.blocked, "88"))
       .on_hover((h, cx) => this.hoverNeed("card", h, cx))
       .child(h_flex().gap(6).items_start()
-        .child(div().text_color(t.blocked).child(blocked ? "✋" : "?"))
+        .child(div().text_color(t.blocked).child(blocked ? "✋" : this.mark(a)))
         .child(div().flex_1().min_w(0).text_size(12).child(question))
         .child(div().id(`dismiss-${a.address}`).flex_none().text_size(11).text_color(t.dim).cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => { cx.stop_propagation(); dismiss(a); }).child("✕")))
@@ -95,6 +97,10 @@ export const side = {
           .child(div().text_size(11).text_color(t.dim).child(String(o.n)))
           .child(div().text_size(12).truncate().child(o.label))))))
       .when(Boolean(input), (el) => el.child(Input.new(input).h(30).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12)));
+  },
+
+  mark(a) {
+    return ask(a.address)?.startsWith("⛔") ? "⛔" : "?";
   },
 
   // The question card follows the hovered row at once, and closes shortly after the pointer leaves row and card.
@@ -125,7 +131,7 @@ export const side = {
       const row = h_flex().id(`agent-${a.address}`).gap(8).items_center().ml(12).px(8).py(4).rounded(8).cursor_pointer()
         .bg(a.address === shown ? t.selected : t.chrome).hover((s) => s.bg(t.hover))
         .on_click(() => focusAgent(a.address))
-        .child(div().w(12).text_color(color).child(need ? (a.status === "blocked" ? "✋" : "?") : GLYPH[a.status] ?? "○"))
+        .child(div().w(12).text_color(color).child(need ? (a.status === "blocked" ? "✋" : this.mark(a)) : GLYPH[a.status] ?? "○"))
         .child(v_flex().flex_1().min_w(0)
           .child(div().truncate().text_size(12.5).text_color(t.muted).child(clean(a.title) || a.tab_name))
           .when(Boolean(pr), (el) => el.child(h_flex().gap(6).text_size(11).text_color(t.dim)
