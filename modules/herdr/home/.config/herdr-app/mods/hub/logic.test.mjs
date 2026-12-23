@@ -544,12 +544,13 @@ test("routines: the task a pull request's run counts for", async () => {
   const linked = t("t-4", { jira_links: ["AB-1"], updated_at: 9 });
   const of = (tasks, done) => taskOfPr({ tasks, done }, pr)?.id;
   assert.deepEqual([of([linked, own, branch, link]), of([linked, own, branch]), of([linked, own]), of([linked])], ["t-1", "t-2", "t-3", "t-4"]);
-  assert.equal(of([own, t("t-5", { jira: "AB-1", updated_at: 10 }), t("t-12", { jira: "AB-1", updated_at: 10 })]), "t-12", "the latest, then the highest id");
+  assert.equal(of([own, t("t-5", { jira: "AB-1", updated_at: 10 }), t("t-12", { jira: "AB-1", updated_at: 10 })]), "t-12", "then the highest id");
+  assert.equal(of([t("t-5", { jira: "AB-1", updated_at: 10 }), t("t-12", { jira: "AB-1", updated_at: 9 })]), "t-5", "the latest touched first");
   assert.deepEqual([of([linked], [link]), of([], [link]), of([], []), of([t("t-6", {})])], ["t-4", "t-1", undefined, undefined], "open before concluded");
 });
 
 // The routine's script through zsh. `stub` is astern's `run`; the routine appends what it sees to `ran`.
-async function routine(stub, { run = "", name = "fix-ci", ev, astern, wait, kill } = {}) {
+async function routine(stub, { run = "", name = "fix-ci", ev, astern, wait, kill, signal: sig = "SIGHUP", tools = {} } = {}) {
   const { routineArgs, withEvent } = await import("./logic.js");
   const { spawn } = await import("node:child_process");
   const fs = await import("node:fs");
@@ -559,6 +560,7 @@ async function routine(stub, { run = "", name = "fix-ci", ev, astern, wait, kill
   const write = (file, body) => fs.writeFileSync(`${dir}/${file}`, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   write("astern", `printf '%s\\0' "$@" >> ${dir}/argv; while [ "$1" != -- ]; do shift; done; shift; ${stub}`);
   for (const tool of ["hc", "gh", "claude", "herdr-app", "fnox"]) write(tool, `echo ${tool} >> ${dir}/reached; exit 99`);
+  for (const [tool, body] of Object.entries(tools)) write(tool, body);
   const event = ev ?? { event: "ci-passed", task: "t-1", pr: { url: "u", repo: "kube", number: 12, branch: "b", title: "t" } };
   const cmd = withEvent(`print -r -- "$HUB_TASK_ID|$HUB_PR_TITLE" >> ${dir}/ran; ${run}`, event);
   const args = routineArgs({ astern: astern ?? `${dir}/astern`, id: event.task, name, why: `${event.event} ${event.pr.repo}#${event.pr.number}`, cmd });
@@ -571,7 +573,7 @@ async function routine(stub, { run = "", name = "fix-ci", ev, astern, wait, kill
   const read = (f) => (fs.existsSync(`${dir}/${f}`) ? fs.readFileSync(`${dir}/${f}`, "utf8") : "");
   if (kill) {
     while (!read(kill)) await new Promise((r) => setTimeout(r, 20));
-    process.kill(-p.pid, "SIGHUP");
+    process.kill(-p.pid, sig);
   }
   const [code, signal] = await new Promise((r) => p.on("close", (...a) => r(a)));
   const got = { code, signal, out, ran: read("ran").split("\n").filter(Boolean), argv: read("argv").split("\0").slice(0, -1), reached: read("reached"),
@@ -585,7 +587,7 @@ test("routines: a task's pull request routine runs through astern, its values ne
   const got = await routine('exec "$@"', { name: "-x; y\n\u202ez", run: "exit 7",
     ev: { event: "ci-passed", task: "t-1", pr: { url: "u", repo: "kube", number: 12, branch: "b", title } } });
   assert.deepEqual([got.code, got.ran], [7, [`t-1|${title}`]], got.out);
-  assert.deepEqual(got.argv.slice(0, 8), ["run", "t-1", "--name=-x; y z", "--why=ci-passed kube#12", "--", "zsh", "-lic", got.argv[7]]);
+  assert.deepEqual(got.argv.slice(0, 8), ["run", "t-1", "--name=-x; y z", "--why=ci-passed kube#12", "--", "zsh", "-f", "-c"]);
   assert.deepEqual([got.reached, got.left], ["", []]);
 });
 
@@ -622,9 +624,33 @@ test("routines: a command that ran is not run again, whatever it or astern exits
   }
 });
 
+test("routines: its temporary folder removed, by the routine or before anything started, it runs once", async () => {
+  const rm = "command rm -rf $TMPDIR/hub-routine.*";
+  for (const [why, stub, run] of [["by the routine", 'exec "$@"', rm], ["before astern gave up", 'command rm -rf "$TMPDIR"/hub-routine.*; exit 2', ""],
+    ["before the command started", 'command rm -rf "$TMPDIR"/hub-routine.*; exec "$@"', ""]]) {
+    const got = await routine(stub, { run });
+    assert.equal(got.ran.length, 1, `${why}: ${got.out}`);
+  }
+});
+
+test("routines: a shell that starts late, as astern dies, finds the command already taken", async () => {
+  // `rm` is slow: the late shell comes while the folder is still there.
+  const got = await routine('(sleep 1; "$@") >/dev/null 2>&1 & exit 1', { tools: { rm: 'sleep 2; exec /bin/rm "$@"' } });
+  assert.equal(got.ran.length, 1, got.out);
+});
+
+// 2: what astern takes for the summary is the command's last line, not the shell's startup noise.
+test("routines: a login shell's startup errors stay out of the output, the command's own do not", async () => {
+  const stderr = async (run) => (await routine('exec "$@" 2>&1 >/dev/null', { run, tools: { ".zshrc": "print -u2 noise" } })).out.trim();
+  assert.equal(await stderr("true"), "");
+  assert.equal(await stderr("print -u2 bad; exit 3"), "bad");
+});
+
 test("routines: a stopped run is not started again", async () => {
-  for (const [why, stub, kill, ran] of [["running", 'exec "$@"', "ran", 1], ["astern still starting it", "exec sleep 30", "argv", 0]]) {
-    const got = await routine(stub, { run: "sleep 30", kill });
+  for (const [why, stub, kill, ran, signal] of [["running", 'exec "$@"', "ran", 1], ["astern still starting it", "exec sleep 30", "argv", 0],
+    // astern catches a Ctrl-C and exits: only the trap says it was one.
+    ["interrupted while astern starts it", "trap 'exit 130' INT; sleep 30", "argv", 0, "SIGINT"]]) {
+    const got = await routine(stub, { run: "sleep 30", kill, signal });
     assert.equal(got.ran.length, ran, `${why}: ${got.out}`);
     assert.ok(got.code !== 0 || got.signal, why);
   }

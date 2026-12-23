@@ -185,7 +185,8 @@ plainly, once; whoever creates a marker first runs it, so never twice, whatever 
 
 Under `astern run` the command has **no terminal** (pipes, and nothing to read on stdin): an interactive `claude "…"`
 does not work there, use `claude -p`; tools may drop colours and buffer what they print. A command that ignores the
-hangup of Stop outlives it, as astern runs it in a session of its own. The rail's `↻` does not count these runs.
+hangup of Stop outlives it, as astern runs it in a session of its own, and a stopped run can leave its
+small `hub-routine.*` folder in the temporary folder. The rail's `↻` does not count these runs.
 
 **The page** (after Cockpit's Routines view)
 

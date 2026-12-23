@@ -307,18 +307,21 @@ export const oneLine = (s) => Array.from(String(s ?? "")
 const ROUTINE = `zmodload zsh/zselect
 a=$1 id=$2 name=$3 why=$4 cmd=$5
 d=$(mktemp -d "\${TMPDIR:-/tmp}/hub-routine.XXXXXX") || exec zsh -lic $cmd
+# The command notes that it starts, in a file opened here: still read once the folder is removed, by it or another.
+: >$d/said && exec 3<$d/said || exec zsh -lic $cmd
 # No trap on HUP: closing the terminal signals its leader, this shell, and astern is told only once it dies.
 trap 'stopped=1' INT TERM
 ( repeat 200; do [[ -L $d/ran ]] && exit; zselect -t 10; done
   command ln -s plain $d/ran && kill -KILL $(<$d/pid) ) </dev/null >/dev/null 2>&1 &
 watch=$!
-zsh -f -c 'print $$ >$1; shift; exec "$@"' zsh $d/pid $a run $id --name=$name --why=$why -- zsh -lic "command ln -s cmd \${(q)d}/ran 2>/dev/null || exit; $cmd"
+zsh -f -c 'print $$ >$1; shift; exec "$@"' zsh $d/pid $a run $id --name=$name --why=$why -- zsh -f -c 'exec zsh -lic $1 3>&2 2>/dev/null' zsh "exec 2>&3 3>&-; command ln -s cmd \${(q)d}/ran 2>/dev/null && builtin print x >>\${(q)d}/said || exit; $cmd" 3<&-
 code=$?
 kill $watch 2>/dev/null
 command ln -s plain $d/ran 2>/dev/null
 ran=$(command readlink $d/ran)
+read -u3 said
 command rm -rf $d
-[[ $ran == cmd ]] || (( stopped )) && exit $code
+[[ $ran == cmd || $said == x ]] || (( stopped )) && exit $code
 exec zsh -lic $cmd`;
 
 // The argv of a routine's terminal. `cmd`: the command line, its event already in it (withEvent).
