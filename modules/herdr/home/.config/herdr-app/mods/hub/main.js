@@ -50,8 +50,10 @@ class Hub extends View {
 
   refresh(cx) {
     cx.spawn(async (cx) => {
-      if (!shared("hub.bin")?.astern) await resolveBins().catch(() => {});
+      // Looked up again at each start and after astern fails: the paths hold a version, which an update leaves behind.
+      if (!this.binsFresh) await resolveBins().catch(() => {});
       const d = await fetchData();
+      this.binsFresh = d.astern;
       d.agentBranches = await readAgentBranches().catch(() => ({}));
       // GitHub failed (a 502, offline): keep what it said last time rather than empty lists.
       const prev = data();
