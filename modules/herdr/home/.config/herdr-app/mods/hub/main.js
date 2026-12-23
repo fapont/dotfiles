@@ -10,8 +10,8 @@
 //            PRs' review comments sent back to its agent, its PRs and their CI checks
 import { View } from "gpui-kit";
 import { agents, focused, setShared, shared, setBadge, notify, props, checking, window, nextCommand, layout, run, hc as hcRun } from "herdr";
-import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor } from "./logic.js";
-import { resolveBins, fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, sh, KEEP_RUNS } from "./data.js";
+import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor, keepTasks } from "./logic.js";
+import { resolveBins, fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, sh, KEEP_RUNS } from "./data.js";
 import { CI, REVIEW } from "./ui.js";
 import { side, centerPage, counts, find } from "./side.js";
 import { pages } from "./pages.js";
@@ -20,6 +20,7 @@ import { panel, PANEL_TABS } from "./panel.js";
 import { routinesView } from "./routines.js";
 
 const REFRESH_MS = 60_000;
+const DEFINING_MS = 3_000;
 // A recap when coming back to a task's space after this long.
 const RECAP_MS = 15 * 60_000;
 
@@ -37,6 +38,7 @@ class Hub extends View {
     this.refresh(cx);
     cx.timer.every(REFRESH_MS, (cx) => window()?.visible !== false && this.refresh(cx));
     cx.timer.every(2_000, (cx) => this.readOptions(cx));
+    cx.timer.every(DEFINING_MS, (cx) => this.pollDefinitions(cx));
     cx.timer.every(5_000, (cx) => this.pollRuns(cx));
     cx.timer.every(30_000, () => this.schedule());
     cx.spawn(async (cx) => {
@@ -52,18 +54,29 @@ class Hub extends View {
     cx.spawn(async (cx) => {
       // Looked up again at each start and after astern fails: the paths hold a version, which an update leaves behind.
       if (!this.binsFresh) await resolveBins().catch(() => {});
-      const d = await fetchData();
+      let d = await fetchData();
       this.binsFresh = d.astern;
       d.agentBranches = await readAgentBranches().catch(() => ({}));
       // GitHub failed (a 502, offline): keep what it said last time rather than empty lists.
       const prev = data();
       if (d.gh === false && prev) Object.assign(d, { mine: prev.mine, merged: prev.merged, week: prev.week, reviews: prev.reviews });
-      // astern failed (the daemon did not answer): keep the last tasks, as for GitHub.
-      if (!d.astern && prev) Object.assign(d, { tasks: prev.tasks, done: prev.done });
+      // astern failed (the daemon did not answer), or the board read it since: keep those tasks.
+      d = keepTasks(prev, d);
       if (d.notice && d.notice !== prev?.notice) notify({ title: "hub", body: d.notice, level: "warning", action: { name: "hub.tasks" } });
       this.wake(d);
       this.fire(d);
       setShared("hub.data", d);
+      cx.notify();
+      await settleRepos();
+    });
+  }
+
+  // While a definition runs, reads the tasks alone so that its card follows.
+  pollDefinitions(cx) {
+    if (this.defining || window()?.visible === false || !data()?.tasks.some((t) => t.definition === "running")) return;
+    this.defining = true;
+    cx.spawn(async (cx) => {
+      await reloadTasks().finally(() => (this.defining = false));
       cx.notify();
     });
   }

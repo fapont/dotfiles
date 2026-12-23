@@ -3,7 +3,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
 import { theme, run, notify, shared, terminals, readTextFile } from "herdr";
 import { prState, prActions, columnOf, jiraKeys, costText, ago, QUEUE_KINDS } from "./logic.js";
-import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile } from "./data.js";
+import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, answerRepo } from "./data.js";
 import { chip, button, link, tint, GLYPH, heading } from "./ui.js";
 
 const STATUS = { captured: ["Captured", "muted"], ready: ["Ready", "accent"], in_progress: ["In progress", "working"],
@@ -36,12 +36,18 @@ export const pages = {
       return input;
     };
     this.filters = { tasks: filter("Filter tasks… an id, a ticket, a title") };
-    this.addInput = InputState.new({ placeholder: "New task… (becomes /hub add)" });
+    this.addInput = InputState.new({ placeholder: "New task… a line, a ticket key or a link" });
     this.addInput.on("submit", () => {
       const text = this.addInput.value().trim();
       if (!text) return;
-      hub(`/hub add ${text}`);
       this.addInput.set_value("");
+      addTask(text).then((added) => added || this.addInput.set_value(text));
+    });
+    // The free answer of the unfolded repo question.
+    this.repoInput = InputState.new({ placeholder: "Another folder of ~/Doctolib… (Enter)" });
+    this.repoInput.on("submit", () => {
+      const text = this.repoInput.value().trim();
+      if (text && this.qDecision) answerRepo(this.qDecision, text, { free: true }).then((ok) => ok && this.repoInput.set_value(""));
     });
   },
 
@@ -81,7 +87,7 @@ export const pages = {
       cx.spawn(async (cx) => { this.handoffs[key] = (await readTextFile(handoffFile(a.address)).catch(() => null))?.trim() ?? ""; cx.notify(); });
     }
     const KIND = { blocked: ["✋", "Blocked on a permission", "blocked"], stuck: ["⛔", "Stuck", "blocked"], ask: ["?", "Questions", "blocked"],
-      merge: ["⇡", "Ready to merge", "done"], done: ["✓", "Finished, not seen yet", "done"] };
+      decision: ["◇", "Decisions", "blocked"], merge: ["⇡", "Ready to merge", "done"], review: ["✎", "To review", "accent"], done: ["✓", "Finished, not seen yet", "done"] };
     // The line that sums it up: the question, else the handoff's "Done" line, else its last line.
     const gist = (a, text) => {
       if (a.status === "blocked") return terminals().find((x) => x.address === a.address)?.report?.msg || "Needs your permission";
@@ -112,13 +118,38 @@ export const pages = {
         .when(unfolded && x.agent && !text, (el) => el.child(div().px(14).py(8).border_t(1).border_color(t.border).text_size(12).text_color(t.dim)
           .child("No handoff saved for this turn.")));
     };
+    // A task's row: a brief to review, or a question on it (astern's words are only ever shown or sent back as an answer).
+    const taskRow = (x) => {
+      const [glyph, , color] = KIND[x.kind];
+      const { task, decision } = x;
+      const id = decision?.id ?? task.id;
+      const unfolded = this.qOpen === id;
+      const head = h_flex().id(`q-${id}`).gap(10).items_center().px(12).py(8).cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { this.qOpen = unfolded ? null : id; this.qDecision = unfolded ? null : decision; cx.notify(); })
+        .child(div().w(14).flex_none().text_color(t[color]).child(glyph))
+        .child(div().w(220).flex_none().truncate().font_semibold().child(`${task.id} ${task.title}`))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(decision ? decision.question : [...task.repos, task.branch].filter(Boolean).join(" · ")))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(x.since ? ago(Date.now() - x.since) : ""))
+        .when(!decision, (el) => el.child(h_flex().gap(6)
+          .child(button(`qr-${id}`, "Ready", () => moveReady(task.id)))
+          .child(button(`qs-${id}`, "Start", () => moveReady(task.id, { start: true }), { primary: true }))
+          .child(button(`qe-${id}`, "Edit", () => editBrief(task.id)))));
+      return v_flex().rounded(8).border_1().border_color(unfolded ? tint(t[color], "88") : t.border).bg(t.surface).overflow_hidden()
+        .child(head)
+        .when(Boolean(decision), (el) => el.child(h_flex().flex_wrap().gap(6).px(36).pb(8)
+          .children(decision.options.map((o, i) => button(`qa-${id}-${i}`, o, () => answerRepo(decision, o))))))
+        .when(unfolded && Boolean(decision), (el) => el.child(div().px(36).pb(10)
+          .child(Input.new(this.repoInput).h(30).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12))))
+        .when(unfolded && !decision, (el) => el.child(div().px(14).py(10).border_t(1).border_color(t.border).text_size(12.5)
+          .child(TextView.markdown(`qb-${id}`, task.brief || "No brief.").selectable(true))));
+    };
     const next = items.find((x) => x.agent);
     return v_flex().id("hub-page-queue").size_full().overflow_y_scrollbar().px(28).py(22).gap(4)
       .bg(t.background).rounded(10).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(this.pageHeader("Queue", items.length ? `${items.length} waiting on you · most urgent first, oldest first in each · ⌘J walks it` : "Nothing waits on you.",
         next ? button("q-next", "Open next", () => focusAgent(next.agent.address), { primary: true, key: "⌘J" }) : null))
       .children(QUEUE_KINDS.map((k) => [k, items.filter((x) => x.kind === k)]).filter(([, l]) => l.length).map(([k, l]) =>
-        v_flex().gap(6).child(heading(KIND[k][1], l.length)).children(l.map(row))));
+        v_flex().gap(6).child(heading(KIND[k][1], l.length)).children(l.map((x) => (x.task ? taskRow(x) : row(x))))));
   },
 
   // ---- Tasks: the hub tasks as a Kanban board, left to right the way a task moves ----
@@ -137,7 +168,8 @@ export const pages = {
       const agent = agentOf(x);
       const armed = this.armed === x.id;
       const prs = col === "done" ? [] : prsOf(x, d);
-      const action = col === "done" ? null
+      const action = col === "done" || x.definition === "running" ? null
+        : x.definition === "failed" ? button(`retry-${x.id}`, "Try again", () => define(x.id), { primary: true })
         : agent ? button(`open-${x.id}`, "Open", () => focusAgent(agent.address))
         : x.status === "ready" ? button(`start-${x.id}`, "Start", () => hub(`/hub start ${x.id}`), { primary: true })
         : x.status === "captured" ? button(`spec-${x.id}`, "Spec", () => hub(`Spec ${x.id} with the hub skill`))
@@ -158,6 +190,11 @@ export const pages = {
           .when(x.cost_usd != null, (el) => el.child(div().text_size(11).text_color(t.dim).child(costText(x.cost_usd))))
           .when(Boolean(agent), (el) => el.child(div().text_size(12).text_color(t[agent.status] ?? t.dim).child(GLYPH[agent.status] ?? "○"))))
         .child(div().text_size(12.5).text_color(col === "done" ? t.dim : t.foreground).child(x.title))
+        .when(x.definition === "running", (el) => el.child(div().text_size(11).text_color(t.working).child("defining…")))
+        .when(x.definition === "failed", (el) => el.child(div().text_size(11).text_color(t.blocked).child("definition failed")))
+        .when(x.definition === "done", (el) => el
+          .child(div().text_size(11).text_color(t.dim).truncate().child([...x.repos, x.branch].filter(Boolean).join(" · ")))
+          .child(div().text_size(11).text_color(t.muted).truncate().child(x.brief?.split("\n").find((l) => l.trim() && !l.startsWith("#")) ?? "")))
         .when(col === "on_hold" && Boolean(x.waiting_on), (el) => el.child(div().text_size(11).text_color(t.dim).child(`⏸ ${x.waiting_on}`)))
         .children(prs.map((pr) => h_flex().flex_wrap().gap(4).items_center()
           .child(link(`kp-${pr.url}`, `#${pr.number}`, pr.url))
