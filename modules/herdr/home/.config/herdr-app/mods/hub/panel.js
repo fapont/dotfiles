@@ -79,13 +79,15 @@ export const panel = {
     const t = theme();
     if (!this.log?.rows) return [div().text_color(this.log?.error ? t.blocked : t.dim).child(this.log?.error ?? "Loading…")];
     const icon = { run: "↻", decision: "◇", move: "→" };
-    return this.log.rows.map((e) => h_flex().gap(8).items_start().py(4).text_size(12)
+    // A refresh that failed keeps the rows, and says they may be old.
+    const stale = this.log.error ? [div().pb(4).text_size(12).text_color(t.blocked).child(this.log.error)] : [];
+    return [...stale, ...this.log.rows.map((e) => h_flex().gap(8).items_start().py(4).text_size(12)
       .child(div().w(12).flex_none().text_color(e.failed ? t.blocked : t.dim).child(icon[e.type]))
       .child(v_flex().flex_1().min_w(0)
         .child(h_flex().gap(6).child(div().child(e.times > 1 ? `${e.title} ×${e.times}` : e.title))
           .when(Boolean(e.state), (el) => el.child(div().text_color(e.failed ? t.blocked : t.dim).child(e.state))))
         .when(Boolean(e.detail), (el) => el.child(div().truncate().text_color(t.dim).child(e.detail))))
-      .child(div().flex_none().text_color(t.dim).child(ago(Date.now() - e.at))));
+      .child(div().flex_none().text_color(t.dim).child(ago(Date.now() - e.at))))];
   },
 
   loadComments(cx, again) {

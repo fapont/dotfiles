@@ -662,7 +662,7 @@ test("activity: newest first, bounded, runs of one name in a row as one, one lin
   const rows = activity([
     e(1, "captured", {}), e(2, "moved", { from: "captured", to: "ready" }), e(3, "edited", { brief: "x" }),
     e(4, "run_started", { run: "r-1", name: "fix", why: "ci-failed k#1" }), e(5, "run_ended", { run: "r-1", exit_code: 0, summary: "old" }),
-    e(6, "run_started", { run: "r-2", name: "fix" }), e(7, "run_ended", { run: "r-2", exit_code: 2, summary: "no\u001b[2J\nway" }),
+    e(6, "run_started", { run: "r-2", name: "fix", why: "ci-passed k#1" }), e(7, "run_ended", { run: "r-2", exit_code: 2, summary: "no\u001b[2J\nway" }),
     e(8, "asked", { decision: "d-1", question: "Keep?" }), e(9, "answered", { decision: "d-1", answer: ["a", "b"] }),
     e(10, "run_started", { run: "r-3", name: "fix", why: "by hand" }),
   ]);
@@ -680,4 +680,15 @@ test("PRs match a task by a whole Jira key, in any case", () => {
   const holds = (title, branch = "") => isTaskPr({ jira: "AB-1" }, { title, branch });
   assert.deepEqual(["AB-12 x", "XAB-1 x", "AB-1 x", "[AB-1] x", "ab-1: x"].map((s) => holds(s)), [false, false, true, true, true]);
   assert.deepEqual(["feat/ab-1_x", "feat/ab-12", "xab-1"].map((b) => holds("y", b)), [true, false, false]);
+});
+
+test("activity: a typed answer is shown; a routine's run never hides the board's under its name", async () => {
+  const { activity } = await import("./logic.js");
+  const e = (seq, kind, data) => ({ seq, at: seq, kind, data });
+  assert.equal(activity([e(1, "answered", { decision: "d-1", text: "another folder" })])[0].title, "Answered: another folder");
+  const rows = activity([
+    e(1, "run_started", { run: "r-1", name: "close", why: "closed from the board" }), e(2, "run_ended", { run: "r-1", exit_code: 1 }),
+    e(3, "run_started", { run: "r-2", name: "close", why: "ci-passed k#1" }), e(4, "run_started", { run: "r-3", name: "close", why: "merged k#1" }),
+  ]);
+  assert.deepEqual(rows.map((r) => [r.times, r.failed]), [[2, false], [1, true]]);
 });

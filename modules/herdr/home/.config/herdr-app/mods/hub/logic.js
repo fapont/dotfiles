@@ -349,15 +349,17 @@ export function activity(events, max = 50) {
     let row;
     if (kind === "run_started") {
       const last = rows.at(-1);
-      if (last && last.name === data.name) {
+      // The board's `close` never folds into a routine of that name: its failure would not show.
+      const routine = isRoutineRun(data);
+      if (last && last.name === data.name && last.routine === routine) {
         last.times++;
         continue;
       }
       const end = ends.get(data.run);
-      row = { type: "run", name: data.name, times: 1, title: data.name, state: end ? `exit ${end.exit_code}` : "not ended",
+      row = { type: "run", name: data.name, routine, times: 1, title: data.name, state: end ? `exit ${end.exit_code}` : "not ended",
         failed: Boolean(end && end.exit_code !== 0), detail: end?.summary ?? data.why };
     } else if (["asked", "answered", "withdrawn"].includes(kind)) {
-      const answer = data.answer?.join(", ") ?? data.answer_text;
+      const answer = data.answer?.join(", ") ?? data.text;
       row = { type: "decision", title: kind === "asked" ? "Asked" : kind === "answered" ? `Answered: ${answer ?? ""}` : "Withdrawn",
         detail: data.question ?? questions.get(data.decision) };
     } else if (["captured", "moved", "held", "resumed"].includes(kind)) {
