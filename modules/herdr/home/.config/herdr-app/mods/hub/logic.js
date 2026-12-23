@@ -4,7 +4,10 @@
 // PRs (columnOf). The last session link is the current one.
 export function fromAstern(t) {
   const all = (kind) => (t.links ?? []).filter((l) => l.kind === kind).map((l) => l.value);
+  const definition = t.definition?.state;
   return { id: t.id, title: t.title, status: t.on_hold ? "on_hold" : t.status, waiting_on: t.on_hold?.reason,
+    // `brief` is only read for a task waiting for review (data.js).
+    definition, brief: t.brief, repos: t.repos ?? [], refs: (t.links ?? []).map((l) => l.value),
     jira: all("jira")[0], jira_links: all("jira_linked"), branch: all("branch")[0],
     herdr: all("session").findLast((s) => s.startsWith("herdr:"))?.slice(6), updated_at: t.updated_at, cost_usd: t.cost_usd };
 }
@@ -72,12 +75,15 @@ export const turnOf = (label) => (label?.startsWith("⛔") ? "stuck" : label?.st
 // What waits on me, most urgent first, oldest first within a kind: agents blocked on a permission, stuck, asking,
 // my PRs ready to merge, then agents that finished a turn I haven't looked at (Herdr's "done" turns "idle" once seen).
 // An agent dismissed at its current state (seq) stays out until its state changes.
-export const QUEUE_KINDS = ["blocked", "stuck", "ask", "merge", "done"];
-export function queueOf(agents, labelOf, dismissed = {}, prs = []) {
+export const QUEUE_KINDS = ["blocked", "stuck", "ask", "decision", "merge", "review", "done"];
+export function queueOf(agents, labelOf, dismissed = {}, prs = [], tasks = [], decisions = []) {
   const kindOf = (a) => (a.status === "working" ? null : a.status === "blocked" ? "blocked" : turnOf(labelOf(a.address)) ?? (a.status === "done" ? "done" : null));
   const items = [
     ...agents.map((a) => ({ kind: kindOf(a), agent: a, since: a.since ?? 0 })).filter((x) => x.kind && dismissed[x.agent.address] !== x.agent.seq),
     ...prs.filter((pr) => prState(pr)[2] === "Merge").map((pr) => ({ kind: "merge", pr, since: pr.updated ?? 0 })),
+    ...decisions.filter((d) => d.state === "open").map((d) => ({ kind: "decision", decision: d, since: d.asked_at,
+      task: tasks.find((t) => t.id === d.task && !t.repos.length) })).filter((x) => x.task),
+    ...tasks.filter((t) => t.status === "captured" && t.definition === "done").map((t) => ({ kind: "review", task: t, since: t.updated_at })),
   ];
   return items.sort((x, y) => QUEUE_KINDS.indexOf(x.kind) - QUEUE_KINDS.indexOf(y.kind) || x.since - y.since);
 }
@@ -270,4 +276,62 @@ export function withEvent(run, ev) {
   const env = { HUB_EVENT: ev.event, HUB_PR_URL: ev.pr.url, HUB_PR_REPO: ev.pr.repo, HUB_PR_NUMBER: ev.pr.number, HUB_PR_BRANCH: ev.pr.branch, HUB_PR_TITLE: ev.pr.title,
     HUB_PR_AGENT: ev.agent ?? "" };
   return `export ${Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" ")}; ${run}`;
+}
+
+// ---- Adding a task: its definition, then its repo ----
+const taskId = (id) => /^t-\d+$/.test(id);
+
+// The `zsh` arguments that start `astern define`: a login shell for the credentials (fnox), the id the only thing
+// from astern in the command, and the mod's `define_claude` setting beside it, never read as shell text.
+export function defineArgs(id, claude = "") {
+  if (!taskId(id)) return null;
+  return ["-lic", `[[ -n $1 ]] && export ASTERN_CLAUDE=$1; w=(); (( $+commands[fnox] )) && w=(fnox exec --); $w astern define --json ${id}`, "zsh", claude];
+}
+
+// The `zsh` arguments that open a brief in $EDITOR and save it back when it changed. `command`: rm is aliased to ask.
+export function editArgs(id) {
+  if (!taskId(id)) return null;
+  return ["-lic", `setopt pipefail; f=$(mktemp) && astern show ${id} --json | jq -er .brief >$f && command cp -f $f $f.was && \${=EDITOR:-vi} $f && { command cmp -s $f $f.was || astern update ${id} --brief-file $f }; command rm -f $f $f.was`];
+}
+
+export const NO_REPO = "no repo";
+// A repo is one folder name, never a path or an option. `ls -1p`'s output: folders end with "/".
+export const foldersOf = (ls) => ls.split("\n").filter((l) => /^\w[\w.-]*\/$/.test(l)).map((l) => l.slice(0, -1));
+
+// The folders a task most likely belongs to: named in its title, brief or links, else the ones other tasks use.
+export function likelyRepos(task, folders, tasks = []) {
+  const text = [task.title, task.brief, ...(task.refs ?? [])].join(" ").toLowerCase();
+  const words = new Set(text.match(/[a-z0-9]+/g));
+  const score = (f) => {
+    const name = f.toLowerCase();
+    const whole = new RegExp(`(^|[^a-z0-9])${name.replaceAll(".", "\\.")}($|[^a-z0-9])`).test(text);
+    return (whole ? 10 : 0) + name.split(/[^a-z0-9]+/).filter((p) => p.length > 2 && words.has(p)).length;
+  };
+  return folders.map((f) => ({ f, s: score(f), used: tasks.filter((t) => t.repos?.includes(f)).length }))
+    .filter((x) => x.s || x.used).sort((a, b) => b.s - a.s || b.used - a.used).slice(0, 5).map((x) => x.f);
+}
+
+// What the repo questions still need: { id, repo } links an answer, { id, options } asks. A task is asked once its
+// definition left it without a repo, and again only after an answer that names no folder (given outside the board).
+// shortcut: a repo removed by hand from a captured task is linked again from its answer; drop the answer's key then.
+export function repoSteps(tasks, decisions, folders) {
+  if (!folders.length) return [];
+  return tasks.flatMap((t) => {
+    if (!["captured", "ready"].includes(t.status) || t.repos.length) return [];
+    const last = decisions.findLast((d) => d.task === t.id);
+    if (last && last.state !== "answered") return [];
+    const answer = last && (last.answer?.[0] ?? last.answer_text?.trim());
+    if (answer === NO_REPO) return [];
+    if (folders.includes(answer)) return [{ id: t.id, repo: answer }];
+    return t.definition === "done" ? [{ id: t.id, options: likelyRepos(t, folders, tasks) }] : [];
+  });
+}
+
+// `next` with `prev`'s tasks when astern failed on it, or when `prev` read them later (a slow fetch that started first).
+export function keepTasks(prev, next) {
+  if (!prev) return next;
+  const later = prev.tasksAt > next.tasksAt;
+  if (!later && next.astern) return next;
+  const { tasks, done, decisions } = prev;
+  return { ...next, tasks, done, decisions, ...(later && { astern: prev.astern, old: prev.old, notice: prev.notice, tasksAt: prev.tasksAt }) };
 }

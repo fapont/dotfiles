@@ -170,7 +170,8 @@ test("astern tasks as the views read them", () => {
     links: [link("jira", "MLP-2"), link("jira_linked", "MLP-5"), link("jira_linked", "MLP-6"), link("slack", "s"), link("branch", "mlp-2-x"),
       link("session", "claude:abc"), link("session", "herdr:spOLD"), link("session", "herdr:spNEW")] });
   assert.deepEqual(t, { id: "t-002", title: "x", status: "in_progress", waiting_on: undefined, jira: "MLP-2", jira_links: ["MLP-5", "MLP-6"],
-    branch: "mlp-2-x", herdr: "spNEW", updated_at: 5, cost_usd: null });
+    branch: "mlp-2-x", herdr: "spNEW", updated_at: 5, cost_usd: null, definition: undefined, brief: undefined, repos: [],
+    refs: ["MLP-2", "MLP-5", "MLP-6", "s", "mlp-2-x", "claude:abc", "herdr:spOLD", "herdr:spNEW"] });
   assert.equal(columnOf({ mine: [pr({ branch: "mlp-2-x", isDraft: false })], merged: [] }, t), "review");
   const held = fromAstern({ id: "t-003", title: "y", status: "in_progress", on_hold: { reason: "Bob" }, links: [] });
   assert.deepEqual([held.status, held.waiting_on, held.jira, held.herdr], ["on_hold", "Bob", undefined, undefined]);
@@ -198,4 +199,59 @@ test("queueOf: urgent first, oldest first, dismissed and working left out", asyn
   const list = queueOf([a("d", "done", 1), a("q", "idle", 3), a("q2", "idle", 0), a("b", "blocked", 9), a("s", "idle", 4), a("w", "working", 0), a("x", "done", 2, 7)],
     (addr) => labels[addr], { x: 7 }, [merge, draft]);
   assert.deepEqual(list.map((i) => i.agent?.address ?? i.pr.url), ["b", "s", "q", "u", "d"]);
+});
+
+test("add: a definition's state and brief, and only its id in the command", async () => {
+  const { defineArgs, editArgs } = await import("./logic.js");
+  const t = fromAstern({ id: "t-1", title: "x", status: "captured", definition: { state: "done" }, brief: "B", repos: ["web"], links: [] });
+  assert.deepEqual([t.definition, t.brief, t.repos], ["done", "B", ["web"]]);
+  const args = defineArgs("t-12", "claude --model haiku; rm -rf /");
+  assert.ok(args[1].endsWith("$w astern define --json t-12"));
+  assert.ok(!args[1].includes("haiku"), "the setting is an argument, not shell text");
+  assert.equal(args[3], "claude --model haiku; rm -rf /");
+  for (const id of ["t-1; rm x", "-h", "t-", "d-1"]) assert.deepEqual([defineArgs(id), editArgs(id)], [null, null]);
+});
+
+test("add: repo folders and the likely ones", async () => {
+  const { foldersOf, likelyRepos } = await import("./logic.js");
+  assert.deepEqual(foldersOf("web/\nfile\n-opt/\n.hidden/\nwith space/\nsolid-snake/\nkube.io/\n"), ["web", "solid-snake", "kube.io"]);
+  const folders = ["web", "solid-snake", "kube", "unused", "api"];
+  const tasks = [{ repos: ["kube"] }, { repos: ["kube"] }, { repos: ["api"] }];
+  assert.deepEqual(likelyRepos({ title: "Fix the snake", brief: "capital", refs: ["https://github.com/o/web/pull/1"] }, folders, tasks), ["web", "solid-snake", "kube", "api"]);
+});
+
+test("add: when a repo is asked, and linked", async () => {
+  const { repoSteps, NO_REPO } = await import("./logic.js");
+  const task = (o) => ({ id: "t-1", title: "web", status: "captured", definition: "done", repos: [], refs: [], ...o });
+  const dec = (o) => ({ task: "t-1", state: "answered", answer: null, answer_text: null, ...o });
+  const steps = (t, ...d) => repoSteps([task(t)], d, ["web"]);
+  assert.deepEqual(steps({}), [{ id: "t-1", options: ["web"] }]);
+  for (const t of [{ definition: "running" }, { definition: "failed" }, { definition: undefined }, { repos: ["web"] }, { status: "in_progress" }]) assert.deepEqual(steps(t), []);
+  assert.deepEqual(steps({}, dec({ state: "open" })), []);
+  assert.deepEqual(steps({}, dec({ state: "withdrawn" })), []);
+  assert.deepEqual(steps({}, dec({ answer: [NO_REPO] })), []);
+  assert.deepEqual(steps({ status: "ready" }, dec({ answer: ["web"] })), [{ id: "t-1", repo: "web" }]);
+  assert.deepEqual(steps({}, dec({ answer_text: " web " })), [{ id: "t-1", repo: "web" }]);
+  for (const bad of ["../etc", "/tmp/x", "--link=pr:x", "nope"]) assert.deepEqual(steps({}, dec({ answer_text: bad })), [{ id: "t-1", options: ["web"] }], "asked again, never linked");
+  assert.deepEqual(repoSteps([task({})], [], []), []);
+});
+
+test("add: what to review and decide waits in the queue", async () => {
+  const { queueOf } = await import("./logic.js");
+  const tasks = [{ id: "t-1", status: "captured", definition: "done", repos: [], updated_at: 2 },
+    { id: "t-2", status: "ready", definition: undefined, repos: ["web"], updated_at: 1 },
+    { id: "t-3", status: "captured", definition: "running", repos: [], updated_at: 1 }];
+  const decisions = [{ id: "d-1", task: "t-1", state: "open", asked_at: 9 }, { id: "d-2", task: "t-2", state: "open", asked_at: 1 },
+    { id: "d-3", task: "t-9", state: "open", asked_at: 1 }, { id: "d-4", task: "t-3", state: "answered", asked_at: 1 }];
+  assert.deepEqual(queueOf([], () => null, {}, [], tasks, decisions).map((x) => [x.kind, x.task.id]), [["decision", "t-1"], ["review", "t-1"]]);
+});
+
+test("add: a slow refresh does not bring back an older task list", async () => {
+  const { keepTasks } = await import("./logic.js");
+  const d = (tasksAt, o) => ({ tasks: [tasksAt], done: [], decisions: [], astern: true, tasksAt, mine: tasksAt, ...o });
+  assert.deepEqual(keepTasks(undefined, d(1)), d(1));
+  assert.deepEqual(keepTasks(d(1), d(2)), d(2));
+  assert.deepEqual(keepTasks(d(5), d(2)), d(5, { mine: 2, old: undefined, notice: undefined }));
+  const down = keepTasks(d(1), d(2, { astern: false, tasks: [], notice: "down" }));
+  assert.deepEqual([down.tasks, down.notice, down.astern], [[1], "down", false]);
 });
