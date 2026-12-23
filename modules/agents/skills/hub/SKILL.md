@@ -22,7 +22,7 @@ held=$(astern list --all --json) && [ -f ~/.hub/tasks.yaml ] && comm -23 <(yq -r
 Anything printed → stop and tell me: astern is missing or fails (its error), or the listed ids are not imported: give me the one-time import below to run (I quit the Herdr app first: its board would restart the astern daemon, which the script refuses). Capture nothing before the import: a new task could take the id of an old one, and the script refuses a database that already holds tasks. If it printed `error:` lines, it wrote nothing: show them; I fix `tasks.yaml` and run it again. If it says the database already holds tasks, `import_hub.README.txt` (downloaded beside it) says how to start over.
 
 ```bash
-d=$(mktemp -d) && gh release download v0.0.1 -R fapont/astern -p 'import_hub*' -D "$d" && astern list && astern stop && python3 -I "$d/import_hub.py"
+d=$(mktemp -d) && gh release download v0.0.3 -R fapont/astern -p 'import_hub*' -D "$d" && astern list && astern stop && python3 -I "$d/import_hub.py"
 ```
 
 Once imported, run the check again; when it prints nothing, have me rename the old file, so that a forgotten reader fails visibly (the check and the board accept its absence): `mv ~/.hub/tasks.yaml ~/.hub/tasks.yaml.imported`.
