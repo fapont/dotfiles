@@ -1,7 +1,7 @@
 // Data and actions shared by every hub view. The rail copy (always shown) fetches and shares;
 // the other copies only read shared("hub.data") and the live herdr state.
 import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
-import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, editArgs, repoSteps, keepTasks, foldersOf, NO_REPO } from "./logic.js";
+import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, keepTasks, foldersOf, NO_REPO } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
@@ -15,12 +15,6 @@ export async function resolveBins() {
 
 export async function sh(cmd, args, opts = {}) {
   return exec(bin(cmd), args, { timeout: 30_000, ...opts });
-}
-// What a failed command said: astern --json's { error: { message } } wherever it is, else its first line, a login shell's warnings aside.
-export function errorLine(r) {
-  const lines = r.stderr.trim().split("\n");
-  for (const line of lines) try { return JSON.parse(line).error.message; } catch {}
-  return lines.find((l) => !l.startsWith("(eval)")) || String(r.code);
 }
 async function json(cmd, args) {
   const r = await sh(cmd, args);
@@ -187,9 +181,18 @@ export async function addTask(text) {
   return true;
 }
 
+// `define_claude` of state.yaml; "" without one. A file that is there but cannot be read is said.
+async function defineSetting() {
+  const file = `${home()}/.hub/state.yaml`;
+  const r = await sh("yq", ["-r", '.define_claude // ""', file]).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
+  if (r.code === 0) return r.stdout.trim();
+  if ((await sh("test", ["-e", file]).catch(() => null))?.code === 0)
+    notify({ title: "hub: state.yaml not read, define_claude ignored", body: errorLine(r).slice(0, 200), level: "warning" });
+  return "";
+}
+
 export async function define(id) {
-  const set = await sh("yq", ["-r", '.define_claude // ""', `${home()}/.hub/state.yaml`]).catch(() => null);
-  const args = defineArgs(id, set?.code === 0 ? set.stdout.trim() : "");
+  const args = defineArgs(id, await defineSetting());
   if (!args) return;
   // The agent starts where astern is run from: my home, not wherever the app is.
   const r = await sh("zsh", args, { cwd: home(), timeout: 60_000 }).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
@@ -211,7 +214,7 @@ export function editBrief(id) {
   run("terminal.open", { argv: ["zsh", ...args], place: "tab" });
 }
 
-const repoFolders = async () => foldersOf((await sh("ls", ["-1p", `${home()}/Doctolib`]).catch(() => null))?.stdout ?? "");
+const repoFolders = async () => foldersOf((await sh("ls", ["-1pL", `${home()}/Doctolib`]).catch(() => null))?.stdout ?? "");
 
 // Answers a task's repo question, only with a folder that exists (or none); the answer is then linked (settleRepos).
 export async function answerRepo(decision, answer, { free = false } = {}) {

@@ -281,11 +281,22 @@ export function withEvent(run, ev) {
 // ---- Adding a task: its definition, then its repo ----
 const taskId = (id) => /^t-\d+$/.test(id);
 
+// Printed by a login shell's command before its own work: what stderr held until then is the shell's startup noise.
+export const RUN_MARK = "--hub-run--";
+
+// What a failed command said: astern --json's { error: { message } } wherever it is, else its first line.
+export function errorLine(r) {
+  const all = r.stderr.trim().split("\n");
+  const lines = all.slice(all.lastIndexOf(RUN_MARK) + 1);
+  for (const line of lines) try { return JSON.parse(line).error.message; } catch {}
+  return lines.find(Boolean) ?? String(r.code);
+}
+
 // The `zsh` arguments that start `astern define`: a login shell for the credentials (fnox), the id the only thing
 // from astern in the command, and the mod's `define_claude` setting beside it, never read as shell text.
 export function defineArgs(id, claude = "") {
   if (!taskId(id)) return null;
-  return ["-lic", `[[ -n $1 ]] && export ASTERN_CLAUDE=$1; w=(); (( $+commands[fnox] )) && w=(fnox exec --); $w astern define --json ${id}`, "zsh", claude];
+  return ["-lic", `[[ -n $1 ]] && export ASTERN_CLAUDE=$1; w=(); (( $+commands[fnox] )) && w=(fnox exec --); print -u2 -r -- ${RUN_MARK}; $w astern define --json ${id}`, "zsh", claude];
 }
 
 // The `zsh` arguments that open a brief in $EDITOR and save it back. The temp file holds the only copy of what was

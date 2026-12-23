@@ -307,3 +307,12 @@ test("define: offered when it failed or never started", async () => {
   for (const [t, old] of [[{ status: "captured" }, true], [{ status: "captured", definition: "running" }, false],
     [{ status: "captured", definition: "done" }, false], [{ status: "ready" }, false]]) assert.equal(defineLabel(t, old), null);
 });
+
+test("errors: the command's own, not what the login shell said before it", async () => {
+  const { errorLine, defineArgs, RUN_MARK } = await import("./logic.js");
+  assert.ok(defineArgs("t-1")[1].includes(`print -u2 -r -- ${RUN_MARK}; $w astern define`));
+  assert.equal(errorLine({ code: 1, stderr: `compinit: insecure directories\n${RUN_MARK}\nfnox: age key not found\n` }), "fnox: age key not found");
+  assert.equal(errorLine({ code: 3, stderr: `${RUN_MARK}\n{"error":{"message":"already running"}}\n` }), "already running");
+  assert.equal(errorLine({ code: 1, stderr: "gh: bad gateway\nmore" }), "gh: bad gateway");
+  assert.equal(errorLine({ code: 7, stderr: "" }), "7");
+});
