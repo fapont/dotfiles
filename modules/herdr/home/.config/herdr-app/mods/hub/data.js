@@ -5,8 +5,8 @@ import { isTaskPr, withEvent, fromAstern, latestDone, queueOf } from "./logic.js
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
-// The app's programs get a bare PATH: mise's tools are looked up once in an interactive zsh
-// (where mise is activated) and shared with every copy as absolute paths.
+// The app's programs get a bare PATH: mise's tools are looked up in an interactive zsh
+// (where mise is activated) and shared with every copy as absolute paths. The app keeps them on disk.
 export const bin = (name) => shared("hub.bin")?.[name] ?? name;
 export async function resolveBins() {
   const r = await exec("zsh", ["-lic", 'for b in astern yq gh hc git wt; do print -r -- "$b=$(whence -p $b)"; done'], { timeout: 20_000 });
