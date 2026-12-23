@@ -34,6 +34,17 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$ASTERN_TASK\" ] || astern hook claude-code",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
