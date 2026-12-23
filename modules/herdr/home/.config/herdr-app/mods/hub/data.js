@@ -602,6 +602,7 @@ export async function runRoutine(r, ev, why = "by hand") {
   if (!ev && isRunning(r.name)) return notify({ title: `Routine ${r.name}`, body: "Still running: not started again." });
   const cwd = String(r.cwd ?? "~").replace("{repo}", ev?.pr.repo ?? "").replace(/^~(?=\/|$)/, home());
   if (ev) why = `${ev.event} ${ev.pr.repo}#${ev.pr.number}`;
+  await freshBins();
   const args = routineArgs({ astern: bin("astern"), id: ev?.task, name: r.name, why, cmd: withEvent(r.run, ev) });
   const res = await sh("hc", ["run", "--bg", "--no-parent", "--json", "--label", `hub.routine=${r.name}`, "--label", `hub.why=${why}`,
     "--cwd", cwd, "--", ...args]);

@@ -18,7 +18,8 @@ test("routines: a pull request's event carries its task to the run", async () =>
   const runs = [];
   const store = {};
   globalThis.herdrWorld = { home: () => "/home/u", shared: (k) => store[k], agents: () => [], panes: () => [],
-    exec: async (cmd, args) => (runs.push(args), { code: 0, stdout: "{}", stderr: "" }) };
+    setShared: (k, v) => (store[k] = v),
+    exec: async (cmd, args) => (cmd === "hc" && runs.push(args), { code: 0, stdout: "{}", stderr: "" }) };
   const pr = { url: "u", repo: "r", number: 1, branch: "feat/x", title: "y", ci: "FAILURE" };
   const prev = { mine: [{ ...pr, ci: "SUCCESS" }], merged: [], reviews: [] };
   globalThis.localStorage = { getItem: () => JSON.stringify(prev), setItem: () => {} };
