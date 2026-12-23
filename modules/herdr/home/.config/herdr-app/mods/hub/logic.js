@@ -490,8 +490,10 @@ astern run $id --name $name --why $why -- $w $a -p $prompt "$@"`, "zsh", id, nam
 }
 
 // The agent of the close run gets these variables only: what `claude` needs to start and sign in, and what `astern
-// run` set to measure it. My secrets (GH_TOKEN, the MCP token…) stay with the script.
+// run` set to measure it. Among them, nothing named like a secret but claude's own sign-in.
 const AGENT_ENV = "PATH|HOME|USER|LOGNAME|SHELL|TERM|TMPDIR|LANG|LC_*|XDG_*|MISE_*|CLAUDE_*|ANTHROPIC_*|OTEL_*|ASTERN_*|(#i)(http|https|no)_proxy|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE";
+const SECRET_ENV = "*TOKEN*|*SECRET*|*KEY*|*PASSWORD*|OTEL*HEADERS";
+const SIGN_IN_ENV = "ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN";
 // Inside `astern run`: gathers the sources (an extract of the transcript, the end first), runs the agent on them, checks
 // its reply and asks the question itself. What fails ends on stderr: the run's summary.
 const CLOSE = `setopt extendedglob pipefail
@@ -509,16 +511,24 @@ if [[ -n $sid ]]; then
 fi
 a[1]=\${commands[$a[1]]:-$a[1]}
 reply=$(
-  for k in \${(k)parameters[(R)*export*]}; do [[ $k == (${AGENT_ENV}) ]] || unset $k; done
+  for k in \${(k)parameters[(R)*export*]}; do
+    [[ $k == (${AGENT_ENV}) && ( $k != (#i)(${SECRET_ENV}) || $k == (${SIGN_IN_ENV}) ) ]] || unset $k
+  done
+  export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1
   $a -p $prompt "$@" </dev/null
 )
 code=$?
-last=\${\${(f)reply}[-1]}
+lines=(\${(@f)reply})
+last=\${lines[-1]//[[:cntrl:]]/}
 (( code )) && fail "the agent failed ($code): $last"
-# 3 to 7 lines of printable text, or none; a code fence around them is dropped.
-lessons=$(print -r -- $reply | command grep -v '^\`\`\`' | jq -ces 'select(length == 1) | .[0] | select(type == "array"
-  and (length == 0 or (length >= 3 and length <= 7))
-  and all(.[]; type == "string" and test("\\\\S") and length <= 200 and (test("[\\\\p{C}\\\\p{Zl}\\\\p{Zp}]") | not)))') || fail "not the lessons: $last"
+# The array, after a sentence or in a code fence. A lesson that is not one line of plain text (no control, no bidi or
+# tag character) is dropped; what is left is asked, once each, 7 at most.
+lessons=$(print -r -- $reply | command grep -v '^\`\`\`' | jq -Rsce 'split("[") as $p
+  | first(range(1; $p | length) as $i | select($p[:$i] | join("[") | contains("]") | not)
+      | "[" + ($p[$i:] | join("[")) | try fromjson catch empty | select(type == "array"))
+  | . as $all | [$all[] | strings | gsub("^\\\\s+|\\\\s+$"; "") | select(length > 0 and length <= 200
+      and (test("[\\\\p{Cc}\\\\p{Zl}\\\\p{Zp}\\\\x{061c}\\\\x{200e}\\\\x{200f}\\\\x{202a}-\\\\x{202e}\\\\x{2066}-\\\\x{2069}\\\\x{e0000}-\\\\x{e007f}]") | not))]
+  | select(length > 0 or ($all | length) == 0) | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end) | .[:7]') || fail "not the lessons: $last"
 opts=(--option=\${(f)^"$(print -r -- $lessons | jq -r '.[]')"})
 if [[ $lessons != '[]' ]]; then
   astern ask $id 'Which lessons should be kept?' --key keep --multi $opts >/dev/null || fail "the question was not asked"

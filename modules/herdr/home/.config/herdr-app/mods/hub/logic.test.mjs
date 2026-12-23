@@ -418,7 +418,9 @@ async function closeRun(reply, { code = 0 } = {}) {
   stub("gh", `echo "$3" >> ${dir}/gh.log; echo '{"url":"u"}'`);
   stub("fnox", `export GH_TOKEN=secret; shift 2; exec "$@"`);
   stub("claude", `env > ${dir}/env.log; printf '%s\\0' "$@" > ${dir}/argv; cp *.json transcript.txt ${dir}; cat ${dir}/reply; exit ${code}`);
-  const env = { HOME: dir, TMPDIR: `${dir}/tmp`, PATH: `${dir}:${process.env.PATH}`, HC_TERMINAL_ID: "t1", HERDR_PANE_ID: "p", MY_SECRET: "1", ANTHROPIC_BASE_URL: "b", ASTERN_TASK: "t-1" };
+  const env = { HOME: dir, TMPDIR: `${dir}/tmp`, PATH: `${dir}:${process.env.PATH}`, HC_TERMINAL_ID: "t1", HERDR_PANE_ID: "p", MY_SECRET: "1", ANTHROPIC_BASE_URL: "b", ASTERN_TASK: "t-1",
+    MISE_GITHUB_TOKEN: "s", ANTHROPIC_FOUNDRY_API_KEY: "s", CLAUDE_Secret: "s", XDG_PASSWORD: "s", OTEL_EXPORTER_OTLP_HEADERS: "s",
+    ANTHROPIC_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "k", CLAUDE_CODE_OAUTH_TOKEN: "k" };
   const args = closeArgs({ id: "t-1", why: "why; rm x", agent: "claude --model haiku", session: sid,
     prs: ["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/1; rm x", "https://evil.example/o/r/pull/2", "--jq"] });
   const r = spawnSync("zsh", ["-f", "-c", ...args.slice(1)], { env, encoding: "utf8" });
@@ -439,24 +441,37 @@ test("close: the run gathers the sources, gives the agent no secret, and asks wh
   assert.ok(!got.transcript.includes("SECRET") && !got.transcript.includes("skill text") && got.transcript.length < 3000);
   assert.ok(!/GH_TOKEN|MY_SECRET|HC_|HERDR_/.test(got.env), got.env);
   assert.ok(/^ANTHROPIC_BASE_URL=b$/m.test(got.env) && /^ASTERN_TASK=t-1$/m.test(got.env));
+  assert.ok(!/=s$/m.test(got.env), got.env);
+  for (const kept of ["ANTHROPIC_API_KEY=k", "ANTHROPIC_AUTH_TOKEN=k", "CLAUDE_CODE_OAUTH_TOKEN=k", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1"]) assert.ok(got.env.split("\n").includes(kept), kept);
   assert.deepEqual(got.argv.slice(0, 3), ["--model", "haiku", "-p"]);
   assert.ok(got.argv.includes("--strict-mcp-config"));
   assert.deepEqual(got.left, [], "the folder goes");
 });
 
-test("close: a reply that is not 3 to 7 clean lines asks nothing and fails with its last line", async () => {
-  const bad = ['Here you go: ["a","b","c"]', '["a","b"]', JSON.stringify(Array(8).fill("x")), '["a","b\\nc","d"]', '["a","\\u001b[2J","d"]', '["a","b","a\\u202eb"]',
-    JSON.stringify(["a", "b", "x".repeat(201)]), '["a","b","  "]', '["a","b",3]', '{"lessons":[]}', '["a","b","c"] ["d"]', ""];
-  for (const reply of bad) {
+const asked = (got) => got.ask?.filter((a) => a.startsWith("--option=")).map((a) => a.slice(9));
+
+test("close: bad lessons are dropped, the good ones asked once each, at most 7", async () => {
+  for (const [reply, lessons] of [
+    ['Here are the lessons:\n```json\n["b", "a", "a", " a "]\n```', ["b", "a"]],
+    ['Sure [see below]\n["a"]', undefined],
+    [JSON.stringify(["a", "b\nc", "\u001b[2J", "x\u202ey", "x".repeat(201), "  ", 3, "tag\u{e0041}", "d 👩‍💻 co\u00adop"]), ["a", "d 👩‍💻 co\u00adop"]],
+    [JSON.stringify(["1", "2", "3", "4", "5", "6", "7", "8"]), ["1", "2", "3", "4", "5", "6", "7"]],
+  ]) {
     const got = await closeRun(reply);
-    assert.deepEqual([got.ask, got.code], [undefined, 1], reply);
-    assert.match(got.err, /^close: not the lessons/, reply);
+    assert.deepEqual(asked(got), lessons, `${reply} ${got.err}`);
+  }
+});
+
+test("close: a reply with no usable lesson asks nothing and fails with its whole last line", async () => {
+  for (const [reply, last] of [["sorry, no", "sorry, no"], ["first\nsorry, no\u001b[31m red", "sorry, no[31m red"], ['{"lessons":[]}', '{"lessons":[]}'],
+    ['["a"] ["d"]', '["a"] ["d"]'], ['["\\u001b"]', '["\\u001b"]'], ["", ""]]) {
+    const got = await closeRun(reply);
+    assert.deepEqual([got.ask, got.code, got.err], [undefined, 1, `close: not the lessons: ${last}`.trim()], reply);
   }
   const none = await closeRun("[]");
   assert.deepEqual([none.code, none.out, none.ask], [0, "HUB-OK", undefined]);
   const failed = await closeRun('["a","b","c"]', { code: 2 });
-  assert.deepEqual([failed.code, failed.ask], [1, undefined]);
-  assert.match(failed.err, /agent failed \(2\)/);
+  assert.deepEqual([failed.code, failed.ask, failed.err], [1, undefined, 'close: the agent failed (2): ["a","b","c"]']);
 });
 
 test("close: ids and session ids are checked before the shell sees them", async () => {

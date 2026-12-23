@@ -108,9 +108,14 @@ Only `mcp__<server>__<tool>` names are taken. The runs are `claude -p --permissi
 
 | run | built-in tools | allowed | my settings |
 |---|---|---|---|
-| `close` | Read | the files of its private folder | not loaded, but the cost hook; no MCP server, no secret in its environment |
+| `close` | Read | the files of its private folder | not loaded, but the cost hook; no MCP server, no CLAUDE.md |
 | `keep` | none | `keep_tools` | loaded (hooks, plugins, what they allow), under `fnox exec` |
 | `close-ticket` | none | `close_ticket_tool` | the same |
+
+The `close` agent's environment holds what `claude` needs to start, sign in and be measured. Of secrets, what is left
+is its own sign-in (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`),
+a proxy URL with its password if it has one, and astern's token in the logs export's address. Other names with `TOKEN`,
+`SECRET`, `KEY` or `PASSWORD` are removed (an mTLS client key too), and the agent has no tool to send any of it.
 
 ## Right panel (`⌘⌥B`)
 
