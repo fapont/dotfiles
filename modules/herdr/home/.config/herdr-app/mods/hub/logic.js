@@ -318,7 +318,7 @@ trap 'stopped=1' INT TERM
 ( repeat 200; do [[ -L $d/ran ]] && exit; zselect -t 10; done
   command ln -s plain $d/ran && kill -KILL $(<$d/pid) ) </dev/null >/dev/null 2>&1 &
 watch=$!
-zsh -f -c 'print $$ >$1; shift; exec "$@"' zsh $d/pid $a run $id --name=$name --why=$why -- zsh -f -c 'exec zsh -lic $1 3>&2 2>/dev/null' zsh "exec 2>&3 3>&-; command ln -s cmd \${(q)d}/ran 2>/dev/null && builtin print x >>\${(q)d}/said || exit; $cmd" 3<&-
+zsh -f -c 'print $$ >$1; shift; exec "$@"' zsh $d/pid $a run $id --name=$name --why=$why -- zsh -f -c 'exec zsh -lic $1 3>&2 2>/dev/null' zsh "exec 2>&3 3>&-; command ln -s cmd \${(q)d}/ran 2>/dev/null || exit; builtin print x 2>/dev/null >>\${(q)d}/said; $cmd" 3<&-
 code=$?
 kill $watch 2>/dev/null
 command ln -s plain $d/ran 2>/dev/null

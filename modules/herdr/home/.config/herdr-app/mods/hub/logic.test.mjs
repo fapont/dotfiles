@@ -627,7 +627,8 @@ test("routines: a command that ran is not run again, whatever it or astern exits
 test("routines: its temporary folder removed, by the routine or before anything started, it runs once", async () => {
   const rm = "command rm -rf $TMPDIR/hub-routine.*";
   for (const [why, stub, run] of [["by the routine", 'exec "$@"', rm], ["before astern gave up", 'command rm -rf "$TMPDIR"/hub-routine.*; exit 2', ""],
-    ["before the command started", 'command rm -rf "$TMPDIR"/hub-routine.*; exec "$@"', ""]]) {
+    ["before the command started", 'command rm -rf "$TMPDIR"/hub-routine.*; exec "$@"', ""],
+    ["disk full as it starts", 'ln -sf /dev/full "$TMPDIR"/hub-routine.*/said; exec "$@"', ""]]) {
     const got = await routine(stub, { run });
     assert.equal(got.ran.length, 1, `${why}: ${got.out}`);
   }
