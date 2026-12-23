@@ -11,7 +11,7 @@
 import { View } from "gpui-kit";
 import { agents, focused, setShared, shared, setBadge, notify, props, checking, window, nextCommand, layout, run, hc as hcRun } from "herdr";
 import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor, keepTasks, pollEvery } from "./logic.js";
-import { fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, sh, KEEP_RUNS } from "./data.js";
+import { fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, settleDecisions, pollFollowups, sh, KEEP_RUNS } from "./data.js";
 import { CI, REVIEW } from "./ui.js";
 import { side, centerPage, counts, find } from "./side.js";
 import { pages } from "./pages.js";
@@ -39,7 +39,7 @@ class Hub extends View {
     cx.timer.every(REFRESH_MS, (cx) => window()?.visible !== false && this.refresh(cx));
     cx.timer.every(2_000, (cx) => this.readOptions(cx));
     cx.timer.every(DEFINING_MS, (cx) => this.pollDefinitions(cx));
-    cx.timer.every(5_000, (cx) => this.pollRuns(cx));
+    cx.timer.every(5_000, (cx) => { this.pollRuns(cx); this.pollFollowups(cx); });
     cx.timer.every(30_000, () => this.schedule());
     cx.spawn(async (cx) => {
       for (;;) {
@@ -65,6 +65,7 @@ class Hub extends View {
       setShared("hub.data", d);
       cx.notify();
       await settleRepos();
+      await settleDecisions();
     });
   }
 
@@ -141,6 +142,15 @@ class Hub extends View {
         for (const old of list.filter((t) => t.state === "finished").slice(KEEP_RUNS)) sh("hc", ["rm", old.address]);
       }
       setShared("hub.runs", runs);
+    });
+  }
+
+  pollFollowups(cx) {
+    if (this.following || window()?.visible === false) return;
+    this.following = true;
+    cx.spawn(async (cx) => {
+      await pollFollowups().finally(() => (this.following = false));
+      cx.notify();
     });
   }
 

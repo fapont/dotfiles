@@ -5,7 +5,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { theme, focused, layout, run, setShared, shared, notify } from "herdr";
 import { ago, prState, commentsMessage, bulletsUnder, isTaskPr, checkSummary, jiraKeys, errorLine } from "./logic.js";
-import { data, agentOf, taskOfSpace, reviewComments, prChecks, say, hub, prsOf, sh, open as openUrl } from "./data.js";
+import { data, agentOf, taskOfSpace, reviewComments, prChecks, say, prsOf, sh, open as openUrl } from "./data.js";
 import { find } from "./side.js";
 import { button, chip, link, tint, GLYPH, lines, mono } from "./ui.js";
 
@@ -241,7 +241,6 @@ export const panel = {
             .child(this.allChecks?.[pr.url] ? "Hide passed and skipped" : `Show ${hidden} passed and skipped`)))));
     };
 
-    const armed = this.armed === `close-${task.id}`;
     const running = Object.values(this.checks ?? {}).some((c) => !c.error && checkSummary(c).running);
     return v_flex().id("hub-prs").size_full().bg(t.chrome).text_color(t.foreground)
       .child(this.panelHeader(task))
@@ -260,11 +259,7 @@ export const panel = {
             .child(div().text_size(11).text_color(t.dim).child(ago(Date.now() - pr.mergedAt))))))
         .child(h_flex().mt(6).gap(8).items_center().px(10).py(8).rounded(8).border_1().border_color(t.border)
           .child(div().flex_1().text_size(12.5).child(open.length ? "Close the task, once the PRs are merged" : "Close the task"))
-          .child(button("prs-close", armed ? "Confirm done" : "Done", (cx) => {
-            if (!armed) { this.armed = `close-${task.id}`; cx.notify(); return; }
-            this.armed = null;
-            hub(`/hub done ${task.id}`);
-          }, { danger: armed, primary: !armed && !open.length && merged.length > 0 })))
+          .child(this.doneButton(task, !open.length && merged.length > 0)))
         .when(criteria.length > 0, (el) => el
           .child(div().pt(10).text_size(11).font_semibold().text_color(t.muted).child("ACCEPTANCE CRITERIA (FROM THE BRIEF)"))
           .children(criteria.map((c) => h_flex().gap(8).items_start().text_size(12).child(div().text_color(t.dim).child("○")).child(div().flex_1().min_w(0).child(c))))));

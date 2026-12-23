@@ -62,7 +62,7 @@ export const side = {
         .child(div().text_size(10).text_color(on ? t.foreground : t.dim).child(label));
     };
     return h_flex().id("hub-rail").size_full().px(10).gap(4).items_center().bg(t.chrome)
-      .child(item("queue", "⚑", "Queue", c.queue, c.needs ? "blocked" : "done"))
+      .child(item("queue", "⚑", shared("hub.running") ? `Queue · ↻${shared("hub.running")}` : "Queue", c.queue, c.needs ? "blocked" : "done"))
       .child(item("tasks", "▦", "Tasks", c.tasks, "muted"))
       .child(item("routines", "↻", "Routines", c.routinesFailed, "blocked"))
       .child(item("work", "▣", "Work", 0, "blocked"));

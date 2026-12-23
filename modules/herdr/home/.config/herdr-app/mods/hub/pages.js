@@ -3,7 +3,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
 import { theme, run, notify, shared, terminals, readTextFile } from "herdr";
 import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, swapDraft, QUEUE_KINDS } from "./logic.js";
-import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, hasBrief, answerRepo } from "./data.js";
+import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, hasBrief, answerRepo,
+  answerDecision, withdrawDecision, closeTask, closeWarning, runAgain, forget } from "./data.js";
 import { chip, button, link, tint, GLYPH, heading } from "./ui.js";
 
 const STATUS = { captured: ["Captured", "muted"], ready: ["Ready", "accent"], in_progress: ["In progress", "working"],
@@ -43,13 +44,16 @@ export const pages = {
       this.addInput.set_value("");
       addTask(text).then((added) => added || this.addInput.set_value(text));
     });
-    // The free answer of the unfolded repo question.
-    this.repoInput = InputState.new({ placeholder: "Another folder of ~/Doctolib… (Enter)" });
+    // The free answer of the unfolded question, and what is ticked on the several-choice ones.
+    this.answerInput = InputState.new({ placeholder: "Type an answer… (Enter)" });
     this.drafts = {};
-    this.repoInput.on("submit", () => {
-      const text = this.repoInput.value().trim();
+    this.picks = {};
+    this.answerInput.on("submit", () => {
+      const text = this.answerInput.value().trim();
       const asked = this.qDecision;
-      if (text && asked) answerRepo(asked, text, { free: true }).then((ok) => ok && this.qDecision?.id === asked.id && this.repoInput.set_value(""));
+      if (!text || !asked) return;
+      const sent = asked.key === "repo" ? answerRepo(asked, text, { free: true }) : answerDecision(asked, [text], { free: true });
+      sent.then((ok) => ok && this.qDecision?.id === asked.id && this.answerInput.set_value(""));
     });
   },
 
@@ -95,6 +99,25 @@ export const pages = {
     }, { danger: armed, primary: !armed && label === "Try again" });
   },
 
+  // Done, two clicks (the board and the PRs panel): the first says what closing would leave behind, the second
+  // waits for that check, then closes (data.closeTask).
+  doneButton(x, primary = false) {
+    const armed = this.armed === x.id;
+    const warning = armed ? this.warnings?.[x.id] : "";
+    const label = !armed ? "Done" : warning === undefined ? "Checking…" : warning ? `Done? ${warning}` : "Confirm done";
+    return button(`close-${x.id}`, label, (cx) => {
+      if (!armed) {
+        this.armed = x.id;
+        delete (this.warnings ??= {})[x.id];
+        cx.spawn(async (cx) => { this.warnings[x.id] = await closeWarning(x); cx.notify(); });
+        return cx.notify();
+      }
+      if (warning === undefined) return;
+      this.armed = null;
+      closeTask(x);
+    }, { danger: armed, primary: !armed && primary });
+  },
+
   // ---- Queue: what waits on me, most urgent first (logic.queueOf). An agent's row unfolds its handoff: all it
   // said when its turn ended, saved by the Stop hook (herdr-turn.sh), which stamps the terminal's hub.handoff label.
   renderQueue(cx) {
@@ -109,7 +132,7 @@ export const pages = {
       cx.spawn(async (cx) => { this.handoffs[key] = (await readTextFile(handoffFile(a.address)).catch(() => null))?.trim() ?? ""; cx.notify(); });
     }
     const KIND = { blocked: ["✋", "Blocked on a permission", "blocked"], stuck: ["⛔", "Stuck", "blocked"], ask: ["?", "Questions", "blocked"],
-      decision: ["◇", "Decisions", "blocked"], merge: ["⇡", "Ready to merge", "done"], review: ["✎", "To review", "accent"], done: ["✓", "Finished, not seen yet", "done"] };
+      failed: ["⚠", "Failed runs", "blocked"], decision: ["◇", "Decisions", "blocked"], merge: ["⇡", "Ready to merge", "done"], review: ["✎", "To review", "accent"], done: ["✓", "Finished, not seen yet", "done"] };
     // The line that sums it up: the question, else the handoff's "Done" line, else its last line.
     const gist = (a, text) => {
       if (a.status === "blocked") return terminals().find((x) => x.address === a.address)?.report?.msg || "Needs your permission";
@@ -140,6 +163,40 @@ export const pages = {
         .when(unfolded && x.agent && !text, (el) => el.child(div().px(14).py(8).border_t(1).border_color(t.border).text_size(12).text_color(t.dim)
           .child("No handoff saved for this turn.")));
     };
+    // A question's options: buttons, or lines to tick then send. Their words are only shown or sent back.
+    const choices = (decision, id) => {
+      const send = (answers) => (decision.key === "repo" ? answerRepo(decision, answers[0]) : answerDecision(decision, answers));
+      const picked = (this.picks[decision.id] ??= new Set());
+      const drop = decision.key === "repo" ? null : button(`qw-${id}`, "Dismiss", () => withdrawDecision(decision));
+      if (!decision.multi) return h_flex().flex_wrap().gap(6).px(36).pb(8)
+        .children(decision.options.map((o, i) => button(`qa-${id}-${i}`, o, () => send([o]))))
+        .when(Boolean(drop), (el) => el.child(drop));
+      return v_flex().gap(4).px(36).pb(8)
+        .children(decision.options.map((o, i) => h_flex().id(`qa-${id}-${i}`).gap(8).items_start().cursor_pointer().text_size(12.5)
+          .on_click((_e, cx) => { cx.stop_propagation(); if (!picked.delete(o)) picked.add(o); cx.notify(); })
+          .child(div().flex_none().child(picked.has(o) ? "☑" : "☐"))
+          .child(div().flex_1().min_w(0).child(o))))
+        .child(h_flex().gap(6).pt(2)
+          .child(button(`qk-${id}`, `Send ${picked.size}`, () => picked.size && send(decision.options.filter((o) => picked.has(o))), { primary: true }))
+          .child(drop ?? div()));
+    };
+    // A run that failed: its last line, to run again. The lessons it was to store stay here, selectable.
+    const failedRow = ({ followup: f }) => {
+      const id = `${f.task}-${f.name}-${f.why}`;
+      const unfolded = this.qOpen === id;
+      return v_flex().rounded(8).border_1().border_color(unfolded ? tint(t.blocked, "88") : t.border).bg(t.surface).overflow_hidden()
+        .child(h_flex().id(`q-${id}`).gap(10).items_center().px(12).py(8).cursor_pointer().hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { this.qOpen = unfolded ? null : id; cx.notify(); })
+          .child(div().w(14).flex_none().text_color(t.blocked).child("⚠"))
+          .child(div().w(220).flex_none().truncate().font_semibold().child(`${f.task} ${f.name}`))
+          .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(f.summary))
+          .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(Date.now() - f.at)))
+          .child(h_flex().gap(6)
+            .child(button(`qg-${id}`, "Run again", () => runAgain(f), { primary: true }))
+            .child(button(`qx-${id}`, "✕", (cx) => { forget(f); cx.notify(); }))))
+        .when(unfolded, (el) => el.child(div().px(14).py(10).border_t(1).border_color(t.border).text_size(12.5)
+          .child(TextView.markdown(`qf-${id}`, "```\n" + [f.summary, ...(f.lessons ?? []).map((l) => `- ${l}`)].join("\n") + "\n```").selectable(true))));
+    };
     // A task's row: a brief to review, or a question on it (astern's words are only ever shown or sent back as an answer).
     const taskRow = (x) => {
       const [glyph, , color] = KIND[x.kind];
@@ -149,7 +206,7 @@ export const pages = {
       const head = h_flex().id(`q-${id}`).gap(10).items_center().px(12).py(8).cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => {
           const next = unfolded ? null : decision;
-          this.repoInput.set_value(swapDraft(this.drafts, this.qDecision?.id, this.repoInput.value(), next?.id));
+          this.answerInput.set_value(swapDraft(this.drafts, this.qDecision?.id, this.answerInput.value(), next?.id));
           this.qOpen = unfolded ? null : id;
           this.qDecision = next;
           cx.notify();
@@ -164,10 +221,10 @@ export const pages = {
           .child(button(`qe-${id}`, "Edit", () => editBrief(task.id)))));
       return v_flex().rounded(8).border_1().border_color(unfolded ? tint(t[color], "88") : t.border).bg(t.surface).overflow_hidden()
         .child(head)
-        .when(Boolean(decision), (el) => el.child(h_flex().flex_wrap().gap(6).px(36).pb(8)
-          .children(decision.options.map((o, i) => button(`qa-${id}-${i}`, o, () => answerRepo(decision, o))))))
-        .when(unfolded && Boolean(decision), (el) => el.child(div().px(36).pb(10)
-          .child(Input.new(this.repoInput).h(30).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12))))
+        .when(Boolean(decision), (el) => el.child(choices(decision, id)))
+        .when(unfolded && Boolean(decision?.body), (el) => el.child(div().px(36).pb(8).text_size(12).text_color(t.muted).child(decision.body)))
+        .when(unfolded && Boolean(decision?.text), (el) => el.child(div().px(36).pb(10)
+          .child(Input.new(this.answerInput).h(30).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12))))
         .when(unfolded && !decision, (el) => el.child(div().px(14).py(10).border_t(1).border_color(t.border).text_size(12.5)
           .child(TextView.markdown(`qb-${id}`, task.brief || "No brief.").selectable(true))));
     };
@@ -177,7 +234,7 @@ export const pages = {
       .child(this.pageHeader("Queue", items.length ? `${items.length} waiting on you · most urgent first, oldest first in each · ⌘J walks it` : "Nothing waits on you.",
         next ? button("q-next", "Open next", () => focusAgent(next.agent.address), { primary: true, key: "⌘J" }) : null))
       .children(QUEUE_KINDS.map((k) => [k, items.filter((x) => x.kind === k)]).filter(([, l]) => l.length).map(([k, l]) =>
-        v_flex().gap(6).child(heading(KIND[k][1], l.length)).children(l.map((x) => (x.task ? taskRow(x) : row(x))))));
+        v_flex().gap(6).child(heading(KIND[k][1], l.length)).children(l.map((x) => (x.followup ? failedRow(x) : x.task ? taskRow(x) : row(x))))));
   },
 
   // ---- Tasks: the hub tasks as a Kanban board, left to right the way a task moves ----
@@ -204,10 +261,10 @@ export const pages = {
         : x.status === "on_hold" ? button(`resume-${x.id}`, "Resume", () => hub(`/hub resume ${x.id}`))
         : null;
       // Finish (started) or drop (not started): first click arms, second runs it.
-      const close = col === "done" ? null : button(`close-${x.id}`, armed ? (started(x) ? "Confirm done" : "Confirm drop") : started(x) ? "Done" : "Drop", (cx) => {
+      const close = col === "done" ? null : started(x) ? this.doneButton(x) : button(`close-${x.id}`, armed ? "Confirm drop" : "Drop", (cx) => {
         if (!armed) { this.armed = x.id; cx.notify(); return; }
         this.armed = null;
-        hub(started(x) ? `/hub done ${x.id}` : `/hub drop ${x.id}`);
+        hub(`/hub drop ${x.id}`);
       }, { danger: armed });
       return v_flex().id(`card-${x.id}`).gap(6).p(10).rounded(8).bg(t.surface).border_1()
         .border_color(agent?.status === "blocked" ? t.blocked : t.border).hover((s) => s.border_color(t.input))
@@ -227,7 +284,7 @@ export const pages = {
         .children(prs.map((pr) => h_flex().flex_wrap().gap(4).items_center()
           .child(link(`kp-${pr.url}`, `#${pr.number}`, pr.url))
           .child(chip(prState(pr)[0].replace("Blocked: ", ""), prState(pr)[1], true))))
-        .when(Boolean(action || close), (el) => el.child(h_flex().gap(6).pt(2)
+        .when(Boolean(action || close), (el) => el.child(h_flex().flex_wrap().gap(6).pt(2)
           .when(Boolean(action), (e) => e.child(action))
           .when(Boolean(again), (e) => e.child(this.defineButton(x, again)))
           .when(x.status === "in_progress", (e) => e.child(button(`hold-${x.id}`, "Hold", () => hub(`/hub hold ${x.id}`))))
