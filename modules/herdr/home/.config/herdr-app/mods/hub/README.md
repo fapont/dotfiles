@@ -55,7 +55,8 @@ runs from `zsh -lic` in `~`, under `fnox exec` when there is one, so the agent h
 
 A task defined without a repo gets a question (`astern ask --key repo`): the likely folders of `~/Doctolib` (named in
 its title, brief or links, else used by other tasks), `no repo`, or another folder typed in the unfolded row. The mod
-links the answer, from the Queue or from `astern answer`. Only the name of a folder that exists is taken.
+links the answer, from the Queue or from `astern answer`, whatever the task has moved on to. Only the name of a folder
+that exists is taken. A question whose task got a repo elsewhere, or was closed, is withdrawn.
 
 The agent is `claude`, or the `define_claude` key of `~/.hub/state.yaml` (astern's `ASTERN_CLAUDE`, split on spaces, so
 no rule with a space in it):

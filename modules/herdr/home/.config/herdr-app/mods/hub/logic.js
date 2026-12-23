@@ -329,20 +329,23 @@ export function likelyRepos(task, folders, tasks = []) {
     .filter((x) => x.s || x.used).sort((a, b) => b.s - a.s || b.used - a.used).slice(0, 5).map((x) => x.f);
 }
 
-// What the repo questions still need: { id, repo } links an answer, { id, options } asks. A task is asked once its
-// definition left it without a repo, and again only after an answer that names no folder (given outside the board).
-// shortcut: a repo removed by hand from a captured task is linked again from its answer; drop the answer's key then.
-export function repoSteps(tasks, decisions, folders) {
-  if (!folders.length) return [];
-  return tasks.flatMap((t) => {
-    if (!["captured", "ready"].includes(t.status) || t.repos.length) return [];
+// What the repo questions still need, over the open `tasks`: { withdraw } a moot one (repo set, task `closed`),
+// { id, repo } links an answer, { id, options } asks. A captured task is asked once its definition left it without a
+// repo, and again only after an answer that names no folder (given outside the board).
+// shortcut: a repo removed by hand from a task is linked again from its answer; drop the answer's key then.
+export function repoSteps(tasks, decisions, folders, closed = []) {
+  const moot = decisions.filter((d) => d.state === "open" && (closed.includes(d.task) || tasks.some((t) => t.id === d.task && t.repos.length)))
+    .map((d) => ({ withdraw: d.id }));
+  if (!folders.length) return moot;
+  return [...moot, ...tasks.flatMap((t) => {
+    if (t.repos.length) return [];
     const last = decisions.findLast((d) => d.task === t.id);
     if (last && last.state !== "answered") return [];
     const answer = last && (last.answer?.[0] ?? last.answer_text?.trim());
     if (answer === NO_REPO) return [];
     if (folders.includes(answer)) return [{ id: t.id, repo: answer }];
-    return t.definition === "done" ? [{ id: t.id, options: likelyRepos(t, folders, tasks) }] : [];
-  });
+    return t.status === "captured" && t.definition === "done" ? [{ id: t.id, options: likelyRepos(t, folders, tasks) }] : [];
+  })];
 }
 
 // `next` with `prev`'s tasks when astern failed on it, or when `prev` read them later (a slow fetch that started first).
@@ -350,6 +353,6 @@ export function keepTasks(prev, next) {
   if (!prev) return next;
   const later = prev.tasksAt > next.tasksAt;
   if (!later && next.astern) return next;
-  const { tasks, done, decisions } = prev;
-  return { ...next, tasks, done, decisions, ...(later && { astern: prev.astern, old: prev.old, notice: prev.notice, tasksAt: prev.tasksAt }) };
+  const { tasks, done, closed, decisions } = prev;
+  return { ...next, tasks, done, closed, decisions, ...(later && { astern: prev.astern, old: prev.old, notice: prev.notice, tasksAt: prev.tasksAt }) };
 }

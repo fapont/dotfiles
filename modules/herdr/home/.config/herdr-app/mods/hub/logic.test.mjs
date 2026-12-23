@@ -248,7 +248,7 @@ test("add: what to review and decide waits in the queue", async () => {
 
 test("add: a slow refresh does not bring back an older task list", async () => {
   const { keepTasks } = await import("./logic.js");
-  const d = (tasksAt, o) => ({ tasks: [tasksAt], done: [], decisions: [], astern: true, tasksAt, mine: tasksAt, ...o });
+  const d = (tasksAt, o) => ({ tasks: [tasksAt], done: [], closed: [], decisions: [], astern: true, tasksAt, mine: tasksAt, ...o });
   assert.deepEqual(keepTasks(undefined, d(1)), d(1));
   assert.deepEqual(keepTasks(d(1), d(2)), d(2));
   assert.deepEqual(keepTasks(d(5), d(2)), d(5, { mine: 2, old: undefined, notice: undefined }));
@@ -286,4 +286,16 @@ test("edit: saves what changed, and keeps the file whenever it could not", async
     assert.match(got.out, why, mode);
     assert.match(got.out, /\/tmp\/brief\.\w+.*Press Enter/s, mode);
   }
+});
+
+test("repo: an answer is linked on any open task, a moot question withdrawn", async () => {
+  const { repoSteps } = await import("./logic.js");
+  const task = (status, o) => ({ id: "t-1", title: "x", status, definition: status === "captured" ? "done" : undefined, repos: [], refs: [], ...o });
+  const answered = { id: "d-1", task: "t-1", state: "answered", answer: ["web"] };
+  const open = { id: "d-2", task: "t-1", state: "open" };
+  for (const s of ["captured", "ready", "in_progress", "on_hold"]) assert.deepEqual(repoSteps([task(s)], [answered], ["web"]), [{ id: "t-1", repo: "web" }], s);
+  for (const s of ["ready", "in_progress", "on_hold"]) assert.deepEqual(repoSteps([task(s)], [], ["web"]), [], `${s}: no question`);
+  assert.deepEqual(repoSteps([task("ready", { repos: ["kube"] })], [open], ["web"]), [{ withdraw: "d-2" }]);
+  assert.deepEqual(repoSteps([], [open, answered], [], ["t-1"]), [{ withdraw: "d-2" }], "closed, even with no folder to offer");
+  assert.deepEqual(repoSteps([], [open], ["web"], []), [], "a task not listed is left alone");
 });

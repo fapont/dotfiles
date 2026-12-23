@@ -64,10 +64,11 @@ async function fetchTasks() {
     const all = list.map(fromAstern);
     // Exit 2, a usage error: an astern with no `decisions`. Another failure: unknown, so nothing is asked from it.
     const old = asked.code === 2;
-    return { tasks: all.filter((t) => SHOWN.includes(t.status)), done: latestDone(all), decisions: asked.code === 0 ? JSON.parse(asked.stdout) : null,
+    return { tasks: all.filter((t) => SHOWN.includes(t.status)), done: latestDone(all),
+      closed: all.filter((t) => !SHOWN.includes(t.status)).map((t) => t.id), decisions: asked.code === 0 ? JSON.parse(asked.stdout) : null,
       astern: true, old, notice: old ? OLD_ASTERN : null, tasksAt };
   } catch (e) {
-    return { tasks: [], done: [], decisions: null, astern: false, old: false, tasksAt,
+    return { tasks: [], done: [], closed: [], decisions: null, astern: false, old: false, tasksAt,
       notice: `Tasks unavailable (${String(e.message ?? e)}). Is astern installed? mise bootstrap` };
   }
 }
@@ -218,21 +219,28 @@ export async function answerRepo(decision, answer, { free = false } = {}) {
     notify({ title: "Not a folder of ~/Doctolib", body: answer.slice(0, 100), level: "warning" });
     return false;
   }
+  if ((await loadTasks()).closed.includes(decision.task)) {
+    notify({ title: `${decision.task} is closed`, body: "No repo linked.", level: "warning" });
+    await settleRepos();
+    return false;
+  }
   const r = await astern("answer", decision.id, ...(free ? [`--text=${answer}`] : ["--", answer]));
   if (r.code !== 0) failed(`${decision.task}: not answered`, r);
   await reloadTasks();
   return r.code === 0;
 }
 
-// Asks for a missing repo and links the answer, given here or with `astern answer` (logic.repoSteps). No agent.
+// Asks for a missing repo, links the answer (given here or with `astern answer`) and withdraws a moot question
+// (logic.repoSteps). No agent.
 export async function settleRepos() {
   const d = data();
-  if (!d?.astern || d.old || !d.decisions || !d.tasks.some((t) => !t.repos.length && ["captured", "ready"].includes(t.status))) return;
-  const steps = repoSteps(d.tasks, d.decisions, await repoFolders());
+  if (!d?.astern || d.old || !d.decisions || !(d.tasks.some((t) => !t.repos.length) || d.decisions.some((x) => x.state === "open"))) return;
+  const steps = repoSteps(d.tasks, d.decisions, await repoFolders(), d.closed);
   for (const s of steps) {
-    const r = s.repo ? await astern("update", s.id, "--repo", s.repo)
+    const r = s.withdraw ? await astern("withdraw", s.withdraw)
+      : s.repo ? await astern("update", s.id, "--repo", s.repo)
       : await astern("ask", s.id, "Which repo is this task in?", "--key", "repo", "--text", ...[...s.options, NO_REPO].map((o) => `--option=${o}`));
-    if (r.code !== 0) failed(`${s.id}: repo ${s.repo ? "not linked" : "not asked"}`, r);
+    if (r.code !== 0) failed(s.withdraw ? `${s.withdraw}: not withdrawn` : `${s.id}: repo ${s.repo ? "not linked" : "not asked"}`, r);
   }
   if (steps.length) await loadTasks();
 }
