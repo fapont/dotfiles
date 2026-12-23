@@ -3,7 +3,7 @@
 import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
 import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, isOwned, keepTasks, foldersOf, NO_REPO,
   PR_URL, ticketToClose, closeQuestion, isCloseQuestion, actionsDue, followupState, doneWarning, mcpTools, KEEP_TOOLS,
-  byAgent, chosen, wantsAction, keepPrompt, ticketPrompt, runArgs, closeArgs } from "./logic.js";
+  byAgent, chosen, wantsAction, keepPrompt, ticketPrompt, runArgs, closeArgs, routineArgs, isRoutineRun } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
@@ -506,7 +506,7 @@ export async function runAgain(f) {
 export async function pollFollowups() {
   if (data()?.old !== false) return;
   const running = await json("astern", ["runs", "--running", "--json"]).catch(() => null);
-  if (running) setShared("hub.running", running.length);
+  if (running) setShared("hub.running", running.filter((r) => !isRoutineRun(r)).length);
   let ended = false;
   for (const f of followups().filter((x) => x.state !== "failed")) {
     const runs = await json("astern", ["runs", f.task, "--json"]).catch(() => null);
@@ -596,14 +596,15 @@ export const KEEP_RUNS = 5;
 export const runsOf = (name) => shared("hub.runs")?.[name] ?? [];
 export const isRunning = (name) => runsOf(name).some((t) => t.state !== "finished");
 
-// `ev` ({ event, pr }): the GitHub change that triggered it; `why`: otherwise, what started it. Event runs may overlap (one per PR);
+// `ev` ({ event, pr, task }): the GitHub change that triggered it, recorded as a run of the task when it has one; `why`: otherwise, what started it. Event runs may overlap (one per PR);
 // scheduled and manual ones don't. `cwd` may hold {repo}, the PR's repo.
 export async function runRoutine(r, ev, why = "by hand") {
   if (!ev && isRunning(r.name)) return notify({ title: `Routine ${r.name}`, body: "Still running: not started again." });
   const cwd = String(r.cwd ?? "~").replace("{repo}", ev?.pr.repo ?? "").replace(/^~(?=\/|$)/, home());
   if (ev) why = `${ev.event} ${ev.pr.repo}#${ev.pr.number}`;
+  const args = routineArgs({ astern: bin("astern"), id: ev?.task, name: r.name, why, cmd: withEvent(r.run, ev) });
   const res = await sh("hc", ["run", "--bg", "--no-parent", "--json", "--label", `hub.routine=${r.name}`, "--label", `hub.why=${why}`,
-    "--cwd", cwd, "--", "zsh", "-lic", withEvent(r.run, ev)]);
+    "--cwd", cwd, "--", ...args]);
   if (res.code !== 0) notify({ title: `Routine ${r.name} did not start`, body: res.stderr.trim().slice(0, 200), level: "error" });
 }
 

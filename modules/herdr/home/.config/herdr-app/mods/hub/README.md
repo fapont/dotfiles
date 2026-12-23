@@ -159,11 +159,30 @@ Commands that run on their own while Herdr is open, declared in `~/.hub/routines
 
 - `run` is any shell command, run with `zsh -lic`: a script, `claude -p "…"`, `codex exec "…"`, `git pull`…
   An event run gets `$HUB_EVENT $HUB_PR_URL $HUB_PR_REPO $HUB_PR_NUMBER $HUB_PR_BRANCH $HUB_PR_TITLE` (quoted: a PR title can't inject commands),
-  and `$HUB_PR_AGENT`: the agent on that PR, which the hub already woke to fix it (empty when none), so a routine can step aside.
+  and `$HUB_PR_AGENT`: the agent on that PR, which the hub already woke to fix it (empty when none), so a routine can step aside;
+  and `$HUB_TASK_ID`: the task the PR belongs to (empty when none).
 - The rail checks every 30 s. A slot missed while Herdr was closed runs once when it opens again; a new routine counts from when it is added.
   Events come from the GitHub fetch (every minute), compared with the previous one (kept across restarts); nothing fires when GitHub did not answer.
 - A scheduled or manual routine never runs twice at once; event runs may overlap (one per PR).
 - Each run is a herdr-core terminal with no space (out of the sidebar), labelled `hub.routine=<name>` and `hub.why=<what started it>`. An interactive command (`claude "…"` without `-p`) never ends: the routine stays running.
+
+**Runs of a task**
+
+A routine started for a PR event whose PR belongs to a task runs under `astern run`, so that `astern log <id>` shows it,
+with its cost:
+
+```sh
+astern run <id> --name=<routine> --why='<event> <repo>#<n>' -- zsh -lic '<command>'
+```
+
+Which task, when several match: an open one before a concluded one (the latest 20; a dropped one never), then the closest
+link (`pr` link, branch, the task's own Jira key, a linked key), then the latest touched. Any other routine runs as
+before. When astern does not get to start the command (missing, older than 0.0.4, a refusal, silent for 20 s), it runs
+plainly, once; whoever creates a marker first runs it, so never twice, whatever the routine's own exit code.
+
+Under `astern run` the command has **no terminal** (pipes, and nothing to read on stdin): an interactive `claude "…"`
+does not work there, use `claude -p`; tools may drop colours and buffer what they print. A command that ignores the
+hangup of Stop outlives it, as astern runs it in a session of its own. The rail's `↻` does not count these runs.
 
 **The page** (after Cockpit's Routines view)
 

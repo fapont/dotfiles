@@ -277,12 +277,58 @@ export function withEvent(run, ev) {
   if (!ev) return run;
   const q = shq;
   const env = { HUB_EVENT: ev.event, HUB_PR_URL: ev.pr.url, HUB_PR_REPO: ev.pr.repo, HUB_PR_NUMBER: ev.pr.number, HUB_PR_BRANCH: ev.pr.branch, HUB_PR_TITLE: ev.pr.title,
-    HUB_PR_AGENT: ev.agent ?? "" };
+    HUB_PR_AGENT: ev.agent ?? "", HUB_TASK_ID: ev.task ?? "" };
   return `export ${Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" ")}; ${run}`;
 }
 
 // ---- Adding a task: its definition, then its repo ----
 const taskId = (id) => /^t-\d+$/.test(id);
+
+// ---- A pull request's routine, recorded on its task ----
+// The task it counts for: an open one before a concluded one, then the closest link (a `pr` link, the branch, its own
+// ticket, a linked one), then the latest touched.
+export function taskOfPr(d, pr) {
+  const rank = (t) => (t.prLinks?.includes(pr.url) ? 0 : t.branch && t.branch.toLowerCase() === pr.branch?.toLowerCase() ? 1
+    : t.jira && isTaskPr({ jira: t.jira }, pr) ? 2 : 3);
+  for (const list of [d.tasks, d.done]) {
+    const [hit] = (list ?? []).filter((t) => isTaskPr(t, pr))
+      .sort((a, b) => rank(a) - rank(b) || b.updated_at - a.updated_at || idNum(b.id) - idNum(a.id));
+    if (hit) return hit;
+  }
+}
+
+// Text from outside as one printable line, as astern takes a name or a reason.
+export const oneLine = (s) => Array.from(String(s ?? "")
+  .replace(/[\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, " ").trim()).slice(0, 200).join("");
+
+// Runs `cmd` under `astern run`. Whoever creates $d/ran first runs the command: the shell astern starts, or this one,
+// plainly, when astern did not get that far (missing, old, refusing, or silent for 20 s, then killed). Never both,
+// whatever astern's exit code. A stopped run is not started again.
+const ROUTINE = `zmodload zsh/zselect
+a=$1 id=$2 name=$3 why=$4 cmd=$5
+d=$(mktemp -d "\${TMPDIR:-/tmp}/hub-routine.XXXXXX") || exec zsh -lic $cmd
+# No trap on HUP: closing the terminal signals its leader, this shell, and astern is told only once it dies.
+trap 'stopped=1' INT TERM
+( repeat 200; do [[ -L $d/ran ]] && exit; zselect -t 10; done
+  command ln -s plain $d/ran && kill -KILL $(<$d/pid) ) </dev/null >/dev/null 2>&1 &
+watch=$!
+zsh -f -c 'print $$ >$1; shift; exec "$@"' zsh $d/pid $a run $id --name=$name --why=$why -- zsh -lic "command ln -s cmd \${(q)d}/ran 2>/dev/null || exit; $cmd"
+code=$?
+kill $watch 2>/dev/null
+command ln -s plain $d/ran 2>/dev/null
+ran=$(command readlink $d/ran)
+command rm -rf $d
+[[ $ran == cmd ]] || (( stopped )) && exit $code
+exec zsh -lic $cmd`;
+
+// The argv of a routine's terminal. `cmd`: the command line, its event already in it (withEvent).
+export function routineArgs({ astern, id, name, why, cmd }) {
+  if (!taskId(id)) return ["zsh", "-lic", cmd];
+  return ["zsh", "-f", "-c", ROUTINE, "zsh", astern, id, oneLine(name) || "routine", oneLine(why) || "event", cmd];
+}
+
+// A run a routine made for a pull request, told by its reason: the board's own never have such a one.
+export const isRoutineRun = (run) => EVENTS.some((e) => run.why?.startsWith(`${e} `)) && /#\d+$/.test(run.why);
 
 // Printed by a login shell's command before its own work: what stderr held until then is the shell's startup noise.
 export const RUN_MARK = "--hub-run--";

@@ -43,7 +43,7 @@ Fields of a task:
 
 `~/.hub/` (never in the dotfiles repo; `mkdir -p ~/.hub && chmod 700 ~/.hub`) keeps what is not a task: `state.yaml` (`last_triage` ISO and `last_triage_ts` epoch: Slack cutoff for /hub triage; the mod's `define_claude`, `agent`, `close_ticket_tool`, `keep_project`, `keep_tools`: see its README; changing one key keeps the others) and the mod's `routines.yaml`. A routine that reads `~/.hub/tasks.yaml` must call `astern list --all --json` instead, and allow `Bash(astern list *)`.
 
-The Herdr app's `hub` layout draws the tasks, the agents and the PRs live (mod `modules/herdr/home/.config/herdr-app/mods/hub`, whose buttons send `/hub …` to the Claude of the space named `hub`; its add field runs `astern add` and `astern define` itself, with no `/hub add`, and its Done button closes the task with no `/hub done`).
+The Herdr app's `hub` layout draws the tasks, the agents and the PRs live (mod `modules/herdr/home/.config/herdr-app/mods/hub`, whose buttons send `/hub …` to the Claude of the space named `hub`; its add field runs `astern add` and `astern define` itself, with no `/hub add`, and its Done button closes the task with no `/hub done`). Its routines for a task's pull request are that task's runs (`astern log <id>`, `$HUB_TASK_ID`).
 
 Tasks store references, not copies: Jira status, PRs and agent state are always read live. Briefs summarize; never copy secrets, tokens or patient data into astern or `~/.hub`.
 
