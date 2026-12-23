@@ -385,3 +385,30 @@ test("done button: an agent whose folder is unknown leaves the tree unchecked", 
   // Then
   assert.equal(warning, "tree unchecked");
 });
+
+test("tools: looked up at each start, over the path kept on disk, and again after astern failed, whoever calls it", async () => {
+  for (const [name, call] of [["refresh", (m) => m.fetchData()], ["reload", (m) => m.reloadTasks()], ["add", (m) => m.addTask("x")]]) {
+    // Given
+    const w = world();
+    w.ghDown = true;
+    w.readTextFile = async () => "";
+    let installed = "0.0.5", lookups = 0, called = [];
+    const exec = w.exec;
+    w.exec = async (cmd, args) => {
+      if (cmd === "zsh") { lookups++; return ok(`astern=/v/${installed}/astern\n`); }
+      if (!cmd.endsWith("/astern")) return exec(cmd, args);
+      called.push(cmd.split("/")[2]);
+      if (!cmd.includes(installed)) return no("this database is newer");
+      return args[0] === "add" ? ok({ created: false, task: { id: "t-1", status: "ready", title: "x" } }) : exec("astern", args);
+    };
+    w.store["hub.bin"] = { astern: "/v/0.0.4/astern" };
+    const started = await import(`./data.js?${name}`);
+    const versions = async () => { called = []; await call(started); return [...new Set(called)]; };
+    // When
+    const seen = [await versions(), await versions(), lookups];
+    installed = "0.0.6";
+    seen.push(await versions(), await versions(), lookups);
+    // Then
+    assert.deepEqual(seen, [["0.0.5"], ["0.0.5"], 1, ["0.0.5"], ["0.0.6"], 2], name);
+  }
+});

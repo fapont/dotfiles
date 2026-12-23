@@ -321,7 +321,7 @@ export async function closeWarning(t) {
 export async function closeTask(t) {
   // An astern with no runs or questions: the hub session closes it, as before.
   if (data()?.old) return hub(`/hub done ${t.id}`);
-  if (!shared("hub.bin")?.["herdr-app"]) await resolveBins().catch(() => {});
+  await freshBins();
   // Read before the space goes: its terminal holds the session id.
   const a = agentOf(t);
   const session = a && terminals().find((x) => x.address === a.address)?.labels?.["claude.session"];
