@@ -675,3 +675,9 @@ test("activity: newest first, bounded, runs of one name in a row as one, one lin
   assert.equal(activity(Array.from({ length: 80 }, (_, i) => e(i, "held", { reason: "r" }))).length, 50);
   assert.deepEqual(activity(null), []);
 });
+
+test("PRs match a task by a whole Jira key, in any case", () => {
+  const holds = (title, branch = "") => isTaskPr({ jira: "AB-1" }, { title, branch });
+  assert.deepEqual(["AB-12 x", "XAB-1 x", "AB-1 x", "[AB-1] x", "ab-1: x"].map((s) => holds(s)), [false, false, true, true, true]);
+  assert.deepEqual(["feat/ab-1_x", "feat/ab-12", "xab-1"].map((b) => holds("y", b)), [true, false, false]);
+});

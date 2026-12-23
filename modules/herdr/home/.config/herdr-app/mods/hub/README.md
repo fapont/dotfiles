@@ -41,6 +41,8 @@ at once; a finished turn waits in the Queue silently.
 The hub tasks (`astern list --all --json`) as a Kanban: Captured · Ready · In progress · Review · Merged · On hold (· Done).
 Review and Merged come from the PRs; astern has no such status. A warning shows when astern is missing or fails.
 
+- A PR belongs to a task by a `pr` link, its branch, or one of its Jira keys in its title or branch. A key matches
+  whole, in any case: `AB-1` is in `feat/ab-1_x`, not in `AB-12` or `XAB-1`.
 - A card moves on with its PRs: all out of draft → Review, all merged → Merged.
 - Per card: its Jira keys (links), its PRs with their state, and the next action — Open (its agent), Start, Spec, Resume, Hold, Done (Closing a task) / Drop (click twice), and its cost once measured.
 - Filter field, and a field that adds a task (below). Triage and Show done buttons.

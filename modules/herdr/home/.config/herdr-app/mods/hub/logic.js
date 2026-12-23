@@ -29,7 +29,11 @@ export const jiraKeys = (t) => [t.jira, ...(t.jira_links ?? [])].filter(Boolean)
 export function isTaskPr(t, pr) {
   const title = pr.title.toLowerCase();
   const branch = pr.branch?.toLowerCase() ?? "";
-  const byKey = jiraKeys(t).some((k) => title.includes(k.toLowerCase()) || branch.includes(k.toLowerCase()));
+  // A whole key: AB-1 is in "feat/ab-1_x", not in "AB-12" or "XAB-1".
+  const byKey = jiraKeys(t).some((k) => {
+    const whole = new RegExp(`(^|[^a-z0-9])${k.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\d)`);
+    return whole.test(title) || whole.test(branch);
+  });
   return Boolean(byKey || t.prLinks?.includes(pr.url) || (t.branch && branch === t.branch.toLowerCase()));
 }
 
