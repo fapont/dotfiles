@@ -52,7 +52,7 @@ async function fetchTasks() {
   if (!(await readTextFile(old).catch(() => null))?.trim()) return { tasks, notice: null };
   try {
     const left = notImported(await json("yq", ["-o", "json", "[.[].id]", old]), tasks);
-    return { tasks, notice: left.length ? `${left.length} task(s) of ~/.hub/tasks.yaml are not in astern: run \`astern import ~/.hub\` (it says why it refuses one)` : null };
+    return { tasks, notice: left.length ? `${left.length} task(s) of ~/.hub/tasks.yaml are not in astern: run \`/hub\`, which gives the one-time import command` : null };
   } catch (e) {
     return { tasks, notice: `Could not check ~/.hub/tasks.yaml against astern: ${String(e.message ?? e)}` };
   }

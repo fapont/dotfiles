@@ -9,7 +9,7 @@ export function fromAstern(t) {
     herdr: all("session").findLast((s) => s.startsWith("herdr:"))?.slice(6), updated_at: t.updated_at, cost_usd: t.cost_usd };
 }
 
-// The ids of the old ~/.hub/tasks.yaml that astern does not hold: not imported yet, or refused by the import.
+// The ids of the old ~/.hub/tasks.yaml that astern does not hold: not imported yet.
 export function notImported(hubIds, tasks) {
   const num = (id) => Number(String(id).replace(/^t-/i, ""));
   const held = new Set(tasks.map((t) => num(t.id)));
