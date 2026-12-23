@@ -25,7 +25,9 @@ Anything printed → stop and tell me: astern is missing or fails (its error), o
 d=$(mktemp -d) && gh release download v0.0.1 -R fapont/astern -p 'import_hub*' -D "$d" && astern list && astern stop && python3 -I "$d/import_hub.py"
 ```
 
-`~/.hub/tasks.yaml`, `briefs/` and `holds/` are the old store: never write them.
+Once imported, run the check again; when it prints nothing, have me rename the old file, so that a forgotten reader fails visibly (the check and the board accept its absence): `mv ~/.hub/tasks.yaml ~/.hub/tasks.yaml.imported`.
+
+`~/.hub/tasks.yaml` (renamed `tasks.yaml.imported` once checked), `briefs/` and `holds/` are the old store: never write them.
 
 | To | Command |
 |---|---|
@@ -47,7 +49,7 @@ Fields of a task:
 - Links: `jira` is the task's own ticket, one at most (transitions and "one ticket = one task" apply to it only). `jira_linked` = other keys this task carries (tickets it created while running, e.g. a staging and a prod split): their PRs belong to it. A sub-ticket triaged on its own still gets its own task. `branch`: the task's branch, one. `session:herdr:sp…`: its Herdr app space once started, one (`w…` = legacy herdr TUI).
 - `parent` = the Jira parent of a ticket (the `parent` field of the Jira result). A sub-ticket is never merged into its parent's task. The brief of a task with a `parent` carries a `## Story context` block: the parent's key, title and description summary, and its sibling tasks (id, Jira key, title, status, PRs).
 
-`~/.hub/` (never in the dotfiles repo; `mkdir -p ~/.hub && chmod 700 ~/.hub`) keeps what is not a task: `state.yaml` (`last_triage` ISO and `last_triage_ts` epoch: Slack cutoff for /hub triage) and the mod's `routines.yaml`.
+`~/.hub/` (never in the dotfiles repo; `mkdir -p ~/.hub && chmod 700 ~/.hub`) keeps what is not a task: `state.yaml` (`last_triage` ISO and `last_triage_ts` epoch: Slack cutoff for /hub triage) and the mod's `routines.yaml`. A routine that reads `~/.hub/tasks.yaml` must call `astern list --all --json` instead, and allow `Bash(astern list *)`.
 
 The Herdr app's `hub` layout draws the tasks, the agents and the PRs live (mod `modules/herdr/home/.config/herdr-app/mods/hub`, whose buttons send `/hub …` to the Claude of the space named `hub`).
 

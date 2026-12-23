@@ -18,7 +18,7 @@ Layout: `layouts/hub.json`. Linked into `~/.config/herdr-app` by the `herdr` dot
 The hub tasks (`astern list --all --json`) as a Kanban: Captured · Ready · In progress · Review · Merged · On hold (· Done).
 Review and Merged come from the PRs; astern has no such status. A warning shows when astern is missing or fails, or when
 `~/.hub/tasks.yaml` holds tasks not imported yet (the one-time import is astern release v0.0.1's `import_hub.py`;
-the `hub` skill gives the command).
+the `hub` skill gives the command, then has you rename the old file `tasks.yaml.imported`).
 
 - A card moves on with its PRs: all out of draft → Review, all merged → Merged.
 - Per card: its Jira keys (links), its PRs with their state, and the next action — Open (its agent), Start, Spec, Resume, Hold, Done / Drop (click twice), and its cost once measured.
