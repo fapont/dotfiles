@@ -1,24 +1,29 @@
 // Data and actions shared by every hub view. The rail copy (always shown) fetches and shares;
 // the other copies only read shared("hub.data") and the live herdr state.
 import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
-import { isTaskPr, withEvent, queueOf } from "./logic.js";
+import { isTaskPr, withEvent, fromAstern, notImported, latestDone, queueOf } from "./logic.js";
 
-export const SHOWN = ["inbox", "spec", "ready", "in_progress", "review", "on_hold"];
+export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
 // The app's programs get a bare PATH: mise's tools are looked up once in an interactive zsh
 // (where mise is activated) and shared with every copy as absolute paths.
 export const bin = (name) => shared("hub.bin")?.[name] ?? name;
 export async function resolveBins() {
-  const r = await exec("zsh", ["-lic", 'for b in yq gh hc git wt; do print -r -- "$b=$(whence -p $b)"; done'], { timeout: 20_000 });
+  const r = await exec("zsh", ["-lic", 'for b in astern yq gh hc git wt; do print -r -- "$b=$(whence -p $b)"; done'], { timeout: 20_000 });
   setShared("hub.bin", Object.fromEntries(r.stdout.split("\n").map((l) => l.split("=")).filter(([k, v]) => k && v)));
 }
 
 export async function sh(cmd, args, opts = {}) {
   return exec(bin(cmd), args, { timeout: 30_000, ...opts });
 }
+// The first line a failed command said; astern --json says it as { error: { message } }.
+export function errorLine(r) {
+  const line = r.stderr.trim().split("\n")[0];
+  try { return JSON.parse(line).error.message; } catch { return line || String(r.code); }
+}
 async function json(cmd, args) {
   const r = await sh(cmd, args);
-  if (r.code !== 0) throw new Error(`${cmd}: ${r.stderr.trim().split("\n")[0] || r.code}`);
+  if (r.code !== 0) throw new Error(`${cmd}: ${errorLine(r)}`);
   return JSON.parse(r.stdout);
 }
 
@@ -36,20 +41,40 @@ const repoOf = (pr) => pr.repository.nameWithOwner.replace(/^doctolib\//, "");
 const base = (pr) => ({ number: pr.number, title: pr.title, url: pr.url, repo: repoOf(pr), isDraft: pr.isDraft, branch: pr.headRefName,
   updated: Date.parse(pr.updatedAt), add: pr.additions, del: pr.deletions });
 
+// The tasks, from the astern CLI, and what is wrong with them: astern missing or failing, or tasks
+// of the old hub file still to import. { tasks: null } when astern did not answer.
+async function fetchTasks() {
+  let tasks;
+  try { tasks = (await json("astern", ["list", "--all", "--json"])).map(fromAstern); } catch (e) {
+    return { tasks: null, notice: `Tasks unavailable (${String(e.message ?? e)}). Is astern installed? mise bootstrap` };
+  }
+  const old = `${home()}/.hub/tasks.yaml`;
+  if (!(await readTextFile(old).catch(() => null))?.trim()) return { tasks, notice: null };
+  try {
+    const left = notImported(await json("yq", ["-o", "json", "[.[].id]", old]), tasks);
+    return { tasks, notice: left.length ? `${left.length} task(s) of ~/.hub/tasks.yaml are not in astern: run \`/hub\`, which gives the one-time import command` : null };
+  } catch (e) {
+    return { tasks, notice: `Could not check ~/.hub/tasks.yaml against astern: ${String(e.message ?? e)}` };
+  }
+}
+
 export async function fetchData() {
   const errors = [];
   const settle = (p, empty) => p.catch((e) => (errors.push(String(e.message ?? e)), empty));
   const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
-  const [all, gh, routines] = await Promise.all([
-    settle(json("yq", ["-o", "json", `${home()}/.hub/tasks.yaml`]), []),
+  const [hubTasks, gh, routines] = await Promise.all([
+    fetchTasks(),
     settle(json("gh", ["api", "graphql", "-f", `query=${query(weekAgo)}`]), null),
     settle(readTextFile(ROUTINES).then((t) => (t?.trim() ? json("yq", ["-o", "json", ROUTINES]) : [])), []),
   ]);
   const g = gh?.data;
   const direct = new Set((g?.direct.nodes ?? []).map((pr) => pr.url));
+  const all = hubTasks.tasks ?? [];
   return {
     tasks: all.filter((t) => SHOWN.includes(t.status)),
-    done: all.filter((t) => t.status === "done").slice(-20).reverse(),
+    done: latestDone(all),
+    astern: Boolean(hubTasks.tasks),
+    notice: hubTasks.notice,
     mine: (g?.open.nodes ?? []).map((pr) => ({ ...base(pr), ci: pr.commits.nodes[0]?.commit.statusCheckRollup?.state,
       review: pr.reviewDecision ?? undefined, isConflicting: pr.mergeable === "CONFLICTING",
       // Unresolved review threads (people, the review bot): they block the merge until resolved.

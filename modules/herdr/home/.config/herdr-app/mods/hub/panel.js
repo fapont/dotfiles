@@ -3,9 +3,9 @@
 // Methods mixed into the Hub view.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
-import { theme, focused, home, readTextFile, layout, run, setShared, shared, notify } from "herdr";
+import { theme, focused, layout, run, setShared, shared, notify } from "herdr";
 import { ago, prState, commentsMessage, bulletsUnder, isTaskPr, checkSummary, jiraKeys } from "./logic.js";
-import { data, agentOf, taskOfSpace, reviewComments, prChecks, say, hub, prsOf, open as openUrl } from "./data.js";
+import { data, agentOf, taskOfSpace, reviewComments, prChecks, say, hub, prsOf, sh, errorLine, open as openUrl } from "./data.js";
 import { find } from "./side.js";
 import { button, chip, link, tint, GLYPH, lines, mono } from "./ui.js";
 
@@ -35,9 +35,17 @@ export const panel = {
     this.docsFor = task?.id;
     if (!task) { this.docs = {}; return; }
     cx.spawn(async (cx) => {
-      const [brief, handoff] = await Promise.all(["briefs", "holds"].map((dir) => readTextFile(`${home()}/.hub/${dir}/${task.id}.md`).catch(() => null)));
+      const r = await sh("astern", ["show", task.id, "--json"]).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
       if (this.docsFor !== task.id) return;
-      this.docs = { brief, handoff };
+      let docs;
+      try {
+        const shown = JSON.parse(r.stdout);
+        docs = { brief: shown.brief, handoff: shown.on_hold?.note };
+      } catch {
+        if (again && this.docs.brief) return; // one failed poll keeps what is shown
+        docs = { brief: `Could not read the brief: ${errorLine(r)}` };
+      }
+      this.docs = docs;
       cx.notify();
     });
   },
@@ -108,7 +116,7 @@ export const panel = {
     const t = theme();
     const task = taskHere();
     this.loadBrief(cx);
-    if (!task) return this.emptyPanel("hub-brief", "No hub task in this space.");
+    if (!task) return this.emptyPanel("hub-brief", data()?.notice ?? "No hub task in this space.");
     const docs = [["brief", "Brief"], ["handoff", "Handoff"]].filter(([k]) => this.docs[k]);
     const doc = this.docs[this.doc] ? this.doc : "brief";
     return v_flex().id("hub-brief").size_full().bg(t.chrome).text_color(t.foreground)
