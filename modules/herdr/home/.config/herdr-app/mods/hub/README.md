@@ -23,7 +23,7 @@ instead of touring the spaces:
 3. **Questions** (`?`): its turn ended on a question
 4. **Decisions** (`◇`): the repo of a task that has none (below)
 5. **Ready to merge**: my approved, green PRs (Merge, two clicks)
-6. **To review** (`✎`): tasks still captured whose brief is written: **Ready**, **Start** (ready, then `/hub start`), **Edit** (the brief in `$EDITOR`, saved on exit); click to read it
+6. **To review** (`✎`): tasks still captured whose brief is written: **Ready**, **Start** (ready, then `/hub start`), **Edit** (the brief in `$EDITOR`, saved on exit; when it can't be, or the brief changed meanwhile, the tab keeps your text and says where); click to read it
 7. **Finished, not seen yet** (`✓`): Herdr's "done", which turns "idle" once I look at the agent
 
 A row shows the space, the gist (the question, the `⛔` line, else the handoff's **Done** line), and how long it waits;

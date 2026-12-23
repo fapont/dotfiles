@@ -255,3 +255,35 @@ test("add: a slow refresh does not bring back an older task list", async () => {
   const down = keepTasks(d(1), d(2, { astern: false, tasks: [], notice: "down" }));
   assert.deepEqual([down.tasks, down.notice, down.astern], [[1], "down", false]);
 });
+
+test("edit: saves what changed, and keeps the file whenever it could not", async () => {
+  const { editArgs } = await import("./logic.js");
+  const { execFileSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const run = (mode) => {
+    const dir = fs.mkdtempSync(`${tmpdir()}/hub-edit-`);
+    fs.mkdirSync(`${dir}/tmp`);
+    const stub = (name, body) => fs.writeFileSync(`${dir}/${name}`, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    fs.writeFileSync(`${dir}/brief.json`, JSON.stringify({ brief: "one\n" }));
+    stub("astern", `case $1 in show) cat ${dir}/brief.json;; update) [ ${mode} = refused ] && { echo "brief: too long" >&2; exit 3; }; cp "$4" ${dir}/saved;; esac`);
+    stub("herdr-app", `echo "$@" >> ${dir}/app`);
+    stub("editor", [mode !== "unchanged" && 'echo two >> "$1"', mode === "meanwhile" && `echo '{"brief":"theirs"}' > ${dir}/brief.json`,
+      mode === "failing" && "exit 1"].filter(Boolean).join("\n") || ":");
+    const out = execFileSync("zsh", ["-f", "-c", editArgs("t-1")[1]], { input: "\n", encoding: "utf8",
+      env: { HOME: dir, TMPDIR: `${dir}/tmp`, EDITOR: `${dir}/editor`, PATH: `${dir}:${process.env.PATH}` }, stdio: ["pipe", "pipe", "pipe"] });
+    const read = (f) => (fs.existsSync(`${dir}/${f}`) ? fs.readFileSync(`${dir}/${f}`, "utf8") : null);
+    const kept = fs.readdirSync(`${dir}/tmp`).map((f) => fs.readFileSync(`${dir}/tmp/${f}`, "utf8"));
+    const got = { out, saved: read("saved"), app: read("app"), kept };
+    fs.rmSync(dir, { recursive: true });
+    return got;
+  };
+  assert.deepEqual(run("saved"), { out: "", saved: "one\ntwo\n", app: "do hub.refresh\n", kept: [] });
+  assert.deepEqual(run("unchanged"), { out: "", saved: null, app: null, kept: [] });
+  for (const [mode, why] of [["refused", /not saved/i], ["meanwhile", /changed meanwhile/i], ["failing", /editor failed/i]]) {
+    const got = run(mode);
+    assert.deepEqual([got.saved, got.kept], [null, ["one\ntwo\n"]], mode);
+    assert.match(got.out, why, mode);
+    assert.match(got.out, /\/tmp\/brief\.\w+.*Press Enter/s, mode);
+  }
+});

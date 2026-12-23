@@ -288,10 +288,28 @@ export function defineArgs(id, claude = "") {
   return ["-lic", `[[ -n $1 ]] && export ASTERN_CLAUDE=$1; w=(); (( $+commands[fnox] )) && w=(fnox exec --); $w astern define --json ${id}`, "zsh", claude];
 }
 
-// The `zsh` arguments that open a brief in $EDITOR and save it back when it changed. `command`: rm is aliased to ask.
+// The `zsh` arguments that open a brief in $EDITOR and save it back. The temp file holds the only copy of what was
+// typed: it goes once the save is done or nothing changed, else it stays and the tab says where.
 export function editArgs(id) {
   if (!taskId(id)) return null;
-  return ["-lic", `setopt pipefail; f=$(mktemp) && astern show ${id} --json | jq -er .brief >$f && command cp -f $f $f.was && \${=EDITOR:-vi} $f && { command cmp -s $f $f.was || astern update ${id} --brief-file $f }; command rm -f $f $f.was`];
+  const read = `astern show ${id} --json | jq -ej .brief`;
+  // `command`: rm and cp are aliased to ask in my shell.
+  return ["-lic", `setopt pipefail
+f=$(mktemp "\${TMPDIR:-/tmp}/brief.XXXXXX") || exit
+keep() { print -r -- "$1 Your text is in $f"; print "Press Enter to close."; read; command rm -f $f.was $f.now; exit 0 }
+if ${read} >$f && command cp -f $f $f.was; then
+  \${=EDITOR:-vi} $f; edited=$?
+  if command cmp -s $f $f.was; then :
+  elif (( edited )); then keep "The editor failed: nothing saved."
+  elif ! ${read} >$f.now; then keep "Not saved: the task could not be read again."
+  elif ! command cmp -s $f.now $f.was; then keep "Not saved: the brief changed meanwhile."
+  elif ! astern update ${id} --brief-file $f; then keep "Not saved, for the reason above."
+  else herdr-app do hub.refresh >/dev/null 2>&1
+  fi
+else
+  print "The brief could not be read. Press Enter to close."; read
+fi
+command rm -f $f $f.was $f.now`];
 }
 
 export const NO_REPO = "no repo";
