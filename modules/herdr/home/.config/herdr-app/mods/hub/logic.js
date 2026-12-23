@@ -16,12 +16,6 @@ export function latestDone(tasks) {
   return tasks.filter((t) => t.status === "concluded").sort((a, b) => b.updated_at - a.updated_at || idNum(b.id) - idNum(a.id)).slice(0, 20);
 }
 
-// The ids of the old ~/.hub/tasks.yaml that astern does not hold: not imported yet.
-export function notImported(hubIds, tasks) {
-  const held = new Set(tasks.map((t) => idNum(t.id)));
-  return (hubIds ?? []).filter((id) => !held.has(idNum(id)));
-}
-
 // A task's estimated cost; "" while unknown (never shown as zero).
 export const costText = (usd) => (usd == null ? "" : usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`);
 
