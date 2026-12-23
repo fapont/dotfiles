@@ -170,7 +170,7 @@ test("astern tasks as the views read them", () => {
     links: [link("jira", "MLP-2"), link("jira_linked", "MLP-5"), link("jira_linked", "MLP-6"), link("slack", "s"), link("branch", "mlp-2-x"),
       link("session", "claude:abc"), link("session", "herdr:spOLD"), link("session", "herdr:spNEW")] });
   assert.deepEqual(t, { id: "t-002", title: "x", status: "in_progress", waiting_on: undefined, jira: "MLP-2", jira_links: ["MLP-5", "MLP-6"],
-    branch: "mlp-2-x", herdr: "spNEW", updated_at: 5, cost_usd: null, definition: undefined, brief: undefined, repos: [],
+    branch: "mlp-2-x", prLinks: [], herdr: "spNEW", updated_at: 5, cost_usd: null, definition: undefined, brief: undefined, repos: [],
     refs: ["MLP-2", "MLP-5", "MLP-6", "s", "mlp-2-x", "claude:abc", "herdr:spOLD", "herdr:spNEW"] });
   assert.equal(columnOf({ mine: [pr({ branch: "mlp-2-x", isDraft: false })], merged: [] }, t), "review");
   const held = fromAstern({ id: "t-003", title: "y", status: "in_progress", on_hold: { reason: "Bob" }, links: [] });
@@ -426,4 +426,10 @@ test("close: a run reads an extract of the transcript in a private folder, witho
   fs.rmSync(dir, { recursive: true });
   assert.equal(runArgs({ id: "t-1; x", flags: [] }), null);
   assert.equal(runArgs({ id: "t-1", session: "../../etc", flags: [] })[7], "");
+});
+
+test("close: a linked pull request is the task's", () => {
+  const t = fromAstern({ id: "t-1", title: "x", status: "in_progress", links: [{ kind: "pr", value: "https://github.com/o/r/pull/9" }] });
+  assert.ok(isTaskPr(t, { title: "y", branch: "z", url: "https://github.com/o/r/pull/9" }));
+  assert.ok(!isTaskPr(t, { title: "y", branch: "z", url: "https://github.com/o/r/pull/8" }));
 });

@@ -8,7 +8,7 @@ export function fromAstern(t) {
   return { id: t.id, title: t.title, status: t.on_hold ? "on_hold" : t.status, waiting_on: t.on_hold?.reason,
     // `brief` is only read for a task waiting for review (data.js).
     definition, brief: t.brief, repos: t.repos ?? [], refs: (t.links ?? []).map((l) => l.value),
-    jira: all("jira")[0], jira_links: all("jira_linked"), branch: all("branch")[0],
+    jira: all("jira")[0], jira_links: all("jira_linked"), branch: all("branch")[0], prLinks: all("pr"),
     herdr: all("session").findLast((s) => s.startsWith("herdr:"))?.slice(6), updated_at: t.updated_at, cost_usd: t.cost_usd };
 }
 
@@ -25,12 +25,12 @@ export const costText = (usd) => (usd == null ? "" : usd > 0 && usd < 0.01 ? "<$
 // A task's Jira keys: its own, then the linked ones (jira_links, e.g. the sub-tickets it carries).
 export const jiraKeys = (t) => [t.jira, ...(t.jira_links ?? [])].filter(Boolean);
 
-// A PR belongs to a task by one of its Jira keys (title or branch) or its branch name.
+// A PR belongs to a task by a `pr` link, one of its Jira keys (title or branch) or its branch name.
 export function isTaskPr(t, pr) {
   const title = pr.title.toLowerCase();
   const branch = pr.branch?.toLowerCase() ?? "";
   const byKey = jiraKeys(t).some((k) => title.includes(k.toLowerCase()) || branch.includes(k.toLowerCase()));
-  return Boolean(byKey || (t.branch && branch === t.branch.toLowerCase()));
+  return Boolean(byKey || t.prLinks?.includes(pr.url) || (t.branch && branch === t.branch.toLowerCase()));
 }
 
 // The column a task shows in: its status, moved on by its PRs (all merged, or all out of draft).
