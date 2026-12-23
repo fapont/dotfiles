@@ -21,7 +21,8 @@ instead of touring the spaces:
 1. **Blocked on a permission** (`✋`)
 2. **Stuck** (`⛔`): the agent's handoff has a `⛔` line saying what blocks it
 3. **Questions** (`?`): its turn ended on a question
-4. **Decisions** (`◇`): the repo of a task that has none (below)
+4. **Decisions** (`◇`): every open `astern ask`, answered in place: a button per option, ticked lines and Send for several,
+   a typed answer when it takes one, Dismiss to withdraw (the repo question of a new task, below, has none). **Failed runs** (`⚠`) of a closed task come before (Closing a task)
 5. **Ready to merge**: my approved, green PRs (Merge, two clicks)
 6. **To review** (`✎`): tasks still captured whose brief is written: **Ready**, **Start** (ready, then `/hub start`), **Edit** (the brief in `$EDITOR`, saved on exit; when it can't be, or the brief changed meanwhile, the tab keeps your text and says where; the tab closes by itself); click to read it
 7. **Finished, not seen yet** (`✓`): Herdr's "done", which turns "idle" once I look at the agent
@@ -41,7 +42,7 @@ The hub tasks (`astern list --all --json`) as a Kanban: Captured · Ready · In 
 Review and Merged come from the PRs; astern has no such status. A warning shows when astern is missing or fails.
 
 - A card moves on with its PRs: all out of draft → Review, all merged → Merged.
-- Per card: its Jira keys (links), its PRs with their state, and the next action — Open (its agent), Start, Spec, Resume, Hold, Done / Drop (click twice), and its cost once measured.
+- Per card: its Jira keys (links), its PRs with their state, and the next action — Open (its agent), Start, Spec, Resume, Hold, Done (Closing a task) / Drop (click twice), and its cost once measured.
 - Filter field, and a field that adds a task (below). Triage and Show done buttons.
 
 ## Adding a task
@@ -72,6 +73,44 @@ Give it read tools only: the tracker's and Slack's get/search ones, named as `/m
 astern lets the agent write its own task and nothing else, but what my Claude settings allow stays allowed.
 
 It needs astern 0.0.4: an older one still lists and adds, and says so.
+
+## Closing a task
+
+**Done** (a card, or the PRs panel), twice. The first click checks what closing leaves behind and says it on the button
+(`Done? open PR, uncommitted`); the second concludes the task (`astern move`) and closes its space. No agent is waited
+for, and if the move fails the space stays. Then, in the background:
+
+- a run `close` (`astern run`, in a herdr-core terminal with no space) reads the brief, the PRs and an extract of the
+  session's transcript, and asks which lessons to keep (`--key keep`);
+- the board itself asks `Close KEY?` (`--key close-ticket`) when the task has its own ticket, no other open task holds it
+  and none of my PRs on it is open.
+
+An answer, given in the Queue or with `astern answer`, starts its run once (`~/.hub/claims/`): `yes` moves the ticket
+(checked again first: still not shared, no PR open), the lessons ticked are written to the knowledge base. A run that
+failed or was interrupted stays in the Queue with its last line and **Run again** (the task stays closed; unfold it to
+copy the lessons). The rail says how many runs are going (`Queue · ↻2`).
+
+With an astern older than 0.0.4, Done sends `/hub done` to the hub session, which `/hub done <id>` in a session still is.
+
+Settings, in `~/.hub/state.yaml`, all optional but the second:
+
+```yaml
+agent: claude --model haiku                      # every background run (define_claude wins for definitions); no permission flags
+close_ticket_tool: mcp__<server>__transitionJiraIssue   # without it, a "yes" shows as failed
+keep_tools: mcp__personnal-coding__basic_memory-bm_write mcp__personnal-coding__basic_memory-bm_search   # the default
+close_read_tools: mcp__<server>__getJiraIssue    # read-only tracker tools for the close run
+```
+
+Only `mcp__<server>__<tool>` names are taken. The runs are `claude -p --permission-mode dontAsk`:
+
+| run | built-in tools | allowed |
+|---|---|---|
+| `close` | Bash, Read | `astern show <id>`, `astern ask <id> …`, `gh pr view`, `close_read_tools`, reads of its private folder |
+| `keep` | none | `keep_tools` |
+| `close-ticket` | none | `close_ticket_tool` |
+
+`close` does not load my user settings (their allow rules would apply), so no plugin either: its read tools must come
+from a user-scope MCP server or a claude.ai connector.
 
 ## Right panel (`⌘⌥B`)
 
@@ -154,7 +193,7 @@ Keys (in `~/.config/herdr-app/keys.json`, not in the dotfiles): `⌘⌥1` Queue 
 | `pages.js` | Queue and Tasks pages |
 | `routines.js` | Routines page and reader |
 | `panel.js`, `review.js` | right panel |
-| `data.js` | data from astern, `~/.hub`, GitHub and herdr-core; actions (adding, defining, repo answers); routine runs and run log |
+| `data.js` | data from astern, `~/.hub`, GitHub and herdr-core; actions (adding, defining, answers, closing); routine runs and run log |
 | `logic.js` | pure rules (PR state, schedules, events…), tested by `logic.test.mjs` |
 | `ui.js`, `link.js` | building blocks, link handler |
 
