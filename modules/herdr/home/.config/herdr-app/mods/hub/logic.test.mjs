@@ -1,7 +1,7 @@
 // node --test mods/hub/logic.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromAstern, notImported, costText, isTaskPr, columnOf, prActions, breaks, taskOfUrl, prState, parseOptions, parseDiff, reviewMessage } from "./logic.js";
+import { fromAstern, notImported, costText, isTaskPr, columnOf, prActions, breaks, taskOfUrl, prState, parseOptions, parseDiff, reviewMessage, latestDone } from "./logic.js";
 
 const pr = (o) => ({ number: 1, title: "chore: x", url: "u1", repo: "s", branch: "", ...o });
 
@@ -180,4 +180,13 @@ test("old hub tasks missing from astern, and costs", () => {
   assert.deepEqual(notImported(["t-001", "t-2", "t-003"], [{ id: "t-001" }, { id: "t-002" }]), ["t-003"]);
   assert.deepEqual(notImported(null, []), []);
   assert.deepEqual([null, 0, 0.004, 1.5].map(costText), ["", "$0.00", "<$0.01", "$1.50"]);
+});
+
+test("Done keeps the 20 latest concluded tasks, ties by id number", () => {
+  const task = (id, updated_at, status = "concluded") => ({ id, updated_at, status });
+  // The import gives every task one updated_at.
+  const imported = Array.from({ length: 25 }, (_, i) => task(`t-${String(i + 1).padStart(3, "0")}`, 1));
+  const got = latestDone([...imported, task("t-999", 1), task("t-1000", 1), task("t-002b", 2, "ready"), task("t-000", 2)]);
+  assert.deepEqual(got.slice(0, 4).map((t) => t.id), ["t-000", "t-1000", "t-999", "t-025"]);
+  assert.equal(got.length, 20);
 });

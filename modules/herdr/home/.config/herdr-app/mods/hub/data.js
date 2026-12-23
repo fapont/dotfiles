@@ -1,7 +1,7 @@
 // Data and actions shared by every hub view. The rail copy (always shown) fetches and shares;
 // the other copies only read shared("hub.data") and the live herdr state.
 import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
-import { isTaskPr, withEvent, fromAstern, notImported } from "./logic.js";
+import { isTaskPr, withEvent, fromAstern, notImported, latestDone } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
@@ -72,7 +72,7 @@ export async function fetchData() {
   const all = hubTasks.tasks ?? [];
   return {
     tasks: all.filter((t) => SHOWN.includes(t.status)),
-    done: all.filter((t) => t.status === "concluded").sort((a, b) => b.updated_at - a.updated_at).slice(0, 20),
+    done: latestDone(all),
     astern: Boolean(hubTasks.tasks),
     notice: hubTasks.notice,
     mine: (g?.open.nodes ?? []).map((pr) => ({ ...base(pr), ci: pr.commits.nodes[0]?.commit.statusCheckRollup?.state,
