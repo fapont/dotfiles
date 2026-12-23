@@ -1,7 +1,7 @@
 // Data and actions shared by every hub view. The rail copy (always shown) fetches and shares;
 // the other copies only read shared("hub.data") and the live herdr state.
 import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
-import { isTaskPr, withEvent, fromAstern, notImported, latestDone } from "./logic.js";
+import { isTaskPr, withEvent, fromAstern, notImported, latestDone, queueOf } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
@@ -129,15 +129,12 @@ export function changedAt(a) {
   return null;
 }
 
-// What needs me: blocked agents, and agents whose turn ended on a question. Dismissed ones
-// stay hidden until their state changes again (seq).
-export function needs() {
-  const dismissed = shared("hub.dismissed") ?? {};
-  return agents()
-    .filter((a) => a.status === "blocked" || (a.status !== "working" && Boolean(ask(a.address)?.startsWith("❓"))))
-    .filter((a) => dismissed[a.address] !== a.seq)
-    .sort((a, b) => (changedAt(a) ?? 0) - (changedAt(b) ?? 0));
-}
+// What waits on me (logic.queueOf): agents blocked, stuck, asking or done unseen, and my PRs ready to merge.
+export const queue = (d = data()) => queueOf(agents(), ask, shared("hub.dismissed") ?? {}, d?.mine ?? []);
+// The urgent part: agents blocked on a permission, stuck, or whose turn ended on a question.
+export const needs = () => queue().filter((x) => ["blocked", "stuck", "ask"].includes(x.kind)).map((x) => x.agent);
+// What an agent said when its turn ended, written by the Stop hook (herdr-turn.sh).
+export const handoffFile = (address) => `${home()}/.hub/handoffs/${address}.md`;
 export const dismiss = (a) => setShared("hub.dismissed", { ...(shared("hub.dismissed") ?? {}), [a.address]: a.seq });
 
 export async function say(terminal, text) {

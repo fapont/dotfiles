@@ -1,18 +1,19 @@
-// The center pages, shown in place of the work: Tasks (a Kanban), and Routines (routines.js). Methods mixed into the Hub view.
+// The center pages, shown in place of the work: Queue (what waits on me), Tasks (a Kanban), and Routines (routines.js). Methods mixed into the Hub view.
 import { div } from "gpui-kit";
-import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { theme, run, notify, shared } from "herdr";
-import { prState, prActions, columnOf, jiraKeys, costText } from "./logic.js";
-import { data, agentOf, prsOf, hub, say, sh, focusAgent } from "./data.js";
-import { chip, button, link, tint, GLYPH } from "./ui.js";
+import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
+import { theme, run, notify, shared, terminals, readTextFile } from "herdr";
+import { prState, prActions, columnOf, jiraKeys, costText, ago, QUEUE_KINDS } from "./logic.js";
+import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile } from "./data.js";
+import { chip, button, link, tint, GLYPH, heading } from "./ui.js";
 
 const STATUS = { captured: ["Captured", "muted"], ready: ["Ready", "accent"], in_progress: ["In progress", "working"],
   review: ["Review", "done"], merged: ["Merged", "done"], on_hold: ["On hold", "dim"], done: ["Done", "dim"] };
 const jiraUrl = (key) => `https://doctolib.atlassian.net/browse/${key}`;
 
 export const pages = {
-  renderPage() {
+  renderPage(cx) {
     const t = theme();
+    if (shared("hub.page") === "queue") return this.renderQueue(cx);
     if (shared("hub.page") === "routines") return v_flex().id("hub-page-routines").size_full().bg(t.background).rounded(10).border_1()
       .border_color(t.border).text_color(t.foreground).text_size(13).child(this.renderRoutines());
     return v_flex().id("hub-page-tasks").size_full().overflow_y_scrollbar().px(28).py(22).gap(4)
@@ -64,6 +65,60 @@ export const pages = {
       run("hub.refresh");
     }, { danger: armed, primary: !armed });
     return action && agent ? button(`act-${pr.url}`, action, () => say(agent.address, prActions([pr]).find(([l]) => l === action)?.[1] ?? action)) : null;
+  },
+
+  // ---- Queue: what waits on me, most urgent first (logic.queueOf). An agent's row unfolds its handoff: all it
+  // said when its turn ended, saved by the Stop hook (herdr-turn.sh), which stamps the terminal's hub.handoff label.
+  renderQueue(cx) {
+    const t = theme();
+    const items = queue();
+    const stamp = (a) => terminals().find((x) => x.address === a.address)?.labels?.["hub.handoff"];
+    this.handoffs ??= {};
+    for (const a of items.map((x) => x.agent).filter(Boolean)) {
+      const key = `${a.address}@${stamp(a)}`;
+      if (!stamp(a) || key in this.handoffs) continue;
+      this.handoffs[key] = "";
+      cx.spawn(async (cx) => { this.handoffs[key] = (await readTextFile(handoffFile(a.address)).catch(() => null))?.trim() ?? ""; cx.notify(); });
+    }
+    const KIND = { blocked: ["✋", "Blocked on a permission", "blocked"], stuck: ["⛔", "Stuck", "blocked"], ask: ["?", "Questions", "blocked"],
+      merge: ["⇡", "Ready to merge", "done"], done: ["✓", "Finished, not seen yet", "done"] };
+    // The line that sums it up: the question, else the handoff's "Done" line, else its last line.
+    const gist = (a, text) => {
+      if (a.status === "blocked") return terminals().find((x) => x.address === a.address)?.report?.msg || "Needs your permission";
+      const label = ask(a.address);
+      if (label && !label.startsWith("✓")) return label.replace(/^(❓|⛔) ?/u, "");
+      const ls = (text ?? "").split("\n").map((l) => l.replace(/\*\*/g, "").replace(/^[-*>#\s]+/, "").trim()).filter(Boolean);
+      return ls.find((l) => /^(done|fait)\b/i.test(l)) ?? ls.at(-1) ?? "Finished its turn";
+    };
+    const row = (x) => {
+      const [glyph, , color] = KIND[x.kind];
+      const id = x.agent?.address ?? x.pr.url;
+      const unfolded = this.qOpen === id;
+      const text = x.agent ? this.handoffs[`${x.agent.address}@${stamp(x.agent)}`] : null;
+      const head = h_flex().id(`q-${id}`).gap(10).items_center().px(12).py(8).cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { this.qOpen = unfolded ? null : id; cx.notify(); })
+        .child(div().w(14).flex_none().text_color(t[color]).child(glyph))
+        .child(div().w(220).flex_none().truncate().font_semibold().child(x.agent ? x.agent.space_name ?? x.agent.address : `${x.pr.repo}#${x.pr.number}`))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(x.agent ? gist(x.agent, text) : x.pr.title))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(x.since ? ago(Date.now() - x.since) : ""))
+        .child(x.agent
+          ? h_flex().gap(6).child(button(`qo-${id}`, "Open", () => focusAgent(x.agent.address), { primary: true }))
+            .child(button(`qd-${id}`, "✕", (cx) => { dismiss(x.agent); cx.notify(); }))
+          : h_flex().gap(6).child(link(`ql-${id}`, "GitHub", x.pr.url)).child(this.prButton(x.pr, null) ?? div()));
+      return v_flex().rounded(8).border_1().border_color(unfolded ? tint(t[color], "88") : t.border).bg(t.surface).overflow_hidden()
+        .child(head)
+        .when(unfolded && Boolean(text), (el) => el.child(div().px(14).py(10).border_t(1).border_color(t.border).text_size(12.5)
+          .child(TextView.markdown(`qh-${id}-${stamp(x.agent)}`, text).selectable(true))))
+        .when(unfolded && x.agent && !text, (el) => el.child(div().px(14).py(8).border_t(1).border_color(t.border).text_size(12).text_color(t.dim)
+          .child("No handoff saved for this turn.")));
+    };
+    const next = items.find((x) => x.agent);
+    return v_flex().id("hub-page-queue").size_full().overflow_y_scrollbar().px(28).py(22).gap(4)
+      .bg(t.background).rounded(10).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
+      .child(this.pageHeader("Queue", items.length ? `${items.length} waiting on you · most urgent first, oldest first in each · ⌘J walks it` : "Nothing waits on you.",
+        next ? button("q-next", "Open next", () => focusAgent(next.agent.address), { primary: true, key: "⌘J" }) : null))
+      .children(QUEUE_KINDS.map((k) => [k, items.filter((x) => x.kind === k)]).filter(([, l]) => l.length).map(([k, l]) =>
+        v_flex().gap(6).child(heading(KIND[k][1], l.length)).children(l.map(row))));
   },
 
   // ---- Tasks: the hub tasks as a Kanban board, left to right the way a task moves ----

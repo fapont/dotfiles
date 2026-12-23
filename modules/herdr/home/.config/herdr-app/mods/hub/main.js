@@ -3,7 +3,7 @@
 //            ~/.hub and GitHub every minute, wakes agents whose PR broke, keeps the Dock badge,
 //            reads blocked agents' dialog options, and takes the hub.* keys and palette entries.
 //   spaces   sidebar: every space (click to switch), its agents, and what they ask me, answerable in place
-//   page     center: Tasks (a Kanban) or Routines (layout stack "center", in place of the work)
+//   page     center: Queue (what waits on me), Tasks (a Kanban) or Routines (layout stack "center", in place of the work)
 //   review   right panel: the shown agent's diff, commented line by line, sent back as one review
 //   status   status bar: need you / working / done / idle
 //   panel-rail, brief, comments, prs   the right panel (panel.js): the shown task's brief, its
@@ -11,7 +11,7 @@
 import { View } from "gpui-kit";
 import { agents, focused, setShared, shared, setBadge, notify, props, checking, window, nextCommand, layout, run, hc as hcRun } from "herdr";
 import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor } from "./logic.js";
-import { resolveBins, fetchData, data, needs, ask, agentOf, agentForPr, prsOf, say, hub, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, sh, KEEP_RUNS } from "./data.js";
+import { resolveBins, fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, sh, KEEP_RUNS } from "./data.js";
 import { CI, REVIEW } from "./ui.js";
 import { side, centerPage, counts, find } from "./side.js";
 import { pages } from "./pages.js";
@@ -162,7 +162,7 @@ class Hub extends View {
   command(c) {
     const page = centerPage();
     if (c === "todo") c = "tasks";
-    if (c === "tasks" || c === "routines") return show(page === c ? null : c);
+    if (c === "tasks" || c === "routines" || c === "queue") return show(page === c ? null : c);
     if (c === "routines-open") return show("routines");
     if (c === "work") return show(null);
     if (c === "panel") {
@@ -178,10 +178,11 @@ class Hub extends View {
       return a ? focusAgent(a.address) : hub("/hub status");
     }
     if (c === "next") {
-      const list = needs();
+      // The agents in the queue, most urgent first: ⌘J walks it.
+      const list = queue().filter((x) => x.agent).map((x) => x.agent);
       const i = list.findIndex((a) => a.address === focused()?.terminal);
       const a = list[(i + 1) % list.length];
-      return a ? focusAgent(a.address) : notify({ title: "hub", body: "Nothing needs you." });
+      return a ? focusAgent(a.address) : notify({ title: "hub", body: "Nothing waits on you." });
     }
     if (c === "prs") {
       const task = data()?.tasks.find((x) => x.herdr && x.herdr === focused()?.space);
@@ -225,7 +226,7 @@ class Hub extends View {
     if (this.view === "brief") return this.renderBrief(cx);
     if (this.view === "comments") return this.renderComments(cx);
     if (this.view === "prs") return this.renderPrs(cx);
-    return this.renderPage();
+    return this.renderPage(cx);
   }
 }
 Object.assign(Hub.prototype, side, pages, review, panel, routinesView);

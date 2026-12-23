@@ -7,11 +7,31 @@ Layout: `layouts/hub.json`. Linked into `~/.config/herdr-app` by the `herdr` dot
 
 ## Sidebar
 
-- **Rail**: `Tasks` · `Routines` · `Work` (back to the terminals). Badges: open tasks, routines whose last run failed, agents that need me.
+- **Rail**: `Queue` · `Tasks` · `Routines` · `Work` (back to the terminals). Badges: what waits on me (red when something is urgent), open tasks, routines whose last run failed.
 - **Spaces**: every Herdr space as a top-level row (click to switch to it), its agents under it with their status, PR (`#123 +40 -3`, approved) and how long ago they changed.
-- **Needs you**: an agent blocked on a permission (`✋`) or whose turn ended on a question (`?`) shows in red, with a red count on its space and in the heading. Hovering its row opens a card beside it: the question, Claude's own dialog choices (click one), a reply box when it asked a question, and `✕` to dismiss it until its state changes.
+- **Needs you**: an agent blocked on a permission (`✋`), stuck (`⛔`) or whose turn ended on a question (`?`) shows in red, with a red count on its space and in the heading. Hovering its row opens a card beside it: the question, Claude's own dialog choices (click one), a reply box when it asked a question, and `✕` to dismiss it until its state changes.
 - **Status bar**: need you · working · done · idle.
 - **Dock badge**: how many agents need me.
+
+## Queue page (`⌘⌥1`)
+
+Everything that waits on me, in one list, most urgent first and oldest first within each kind, to clear in one sitting
+instead of touring the spaces:
+
+1. **Blocked on a permission** (`✋`)
+2. **Stuck** (`⛔`): the agent's handoff has a `⛔` line saying what blocks it
+3. **Questions** (`?`): its turn ended on a question
+4. **Ready to merge**: my approved, green PRs (Merge, two clicks)
+5. **Finished, not seen yet** (`✓`): Herdr's "done", which turns "idle" once I look at the agent
+
+A row shows the space, the gist (the question, the `⛔` line, else the handoff's **Done** line), and how long it waits;
+click it to unfold the agent's **handoff**: all it said when its turn ended. Open goes to the agent, `✕` drops it until
+its state changes. `⌘J` walks the queue's agents in this order.
+
+Handoffs: the Claude Stop hook (`modules/agents/.../hooks/herdr-turn.sh`) saves the turn's last message to
+`~/.hub/handoffs/<terminal>.md` and labels the terminal (`hub.ask`: `⛔ …` / `❓ …` / `✓ finished`, `hub.handoff`: when).
+`AGENTS.md` asks agents to end a hand-back with **Done** / **Proof** / **You decide** / `⛔`. Only what needs me notifies
+at once; a finished turn waits in the Queue silently.
 
 ## Tasks page
 
@@ -92,9 +112,9 @@ Commands that run on their own while Herdr is open, declared in `~/.hub/routines
 
 ## Commands and keys
 
-Palette (`⇧⌘P`): Hub: Tasks · Routines · open Routines · back to work · next agent that needs me · go to the hub session · triage Jira and Slack · open this task's PRs · refresh · toggle the side panel.
+Palette (`⇧⌘P`): Hub: Queue · Tasks · Routines · open Routines · back to work · next agent that needs me · go to the hub session · triage Jira and Slack · open this task's PRs · refresh · toggle the side panel.
 
-Keys (in `~/.config/herdr-app/keys.json`, not in the dotfiles): `⌘⌥2` Tasks · `⌘⌥9` Work · `⌘J` / `⇧⌘J` next agent that needs me · `⇧⌘H` hub session · `⌘⌥B` side panel.
+Keys (in `~/.config/herdr-app/keys.json`, not in the dotfiles): `⌘⌥1` Queue · `⌘⌥2` Tasks · `⌘⌥9` Work · `⌘J` / `⇧⌘J` next agent in the Queue · `⇧⌘H` hub session · `⌘⌥B` side panel.
 
 ## Files
 
@@ -102,7 +122,7 @@ Keys (in `~/.config/herdr-app/keys.json`, not in the dotfiles): `⌘⌥2` Tasks 
 |---|---|
 | `main.js` | the view, its copies (`props.view`), data refresh, routine scheduler and events, commands |
 | `side.js` | rail, spaces sidebar, needs-you cards, status bar |
-| `pages.js` | Tasks page |
+| `pages.js` | Queue and Tasks pages |
 | `routines.js` | Routines page and reader |
 | `panel.js`, `review.js` | right panel |
 | `data.js` | data from astern, `~/.hub`, GitHub and herdr-core; actions; routine runs and run log |
