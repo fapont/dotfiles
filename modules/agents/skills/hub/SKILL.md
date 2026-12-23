@@ -33,12 +33,13 @@ Once imported, run the check again; when it prints nothing, have me rename the o
 |---|---|
 | list | `astern list --all --json` (without `--all`: open ones; no briefs or notes) |
 | read one, with brief and note | `astern show <id> --json` (`.brief`, `.on_hold.note`) |
-| capture | `astern add '<Jira key, Slack permalink, URL or text>'` (an already captured key or permalink gives back its task) |
+| find who holds a reference | `astern list --link <kind>:<value> --json` (closed tasks too; one kind at a time: a Jira key may be under `jira` or `jira_linked`) |
+| capture | `astern add '<Jira key, Slack permalink, URL or text>'` (an already captured key, permalink or PR gives back its task) |
 | title, repo, brief | `astern update <id> --title '…' --repo <folder under ~/Doctolib> --brief-file -` (the brief on stdin, replaced whole) |
-| links | `astern update <id> --link <kind>:<value>` / `--unlink …`: `jira`, `jira_linked`, `slack`, `url`, `pr`, `branch`, `session:herdr:<space>` |
+| links | `astern update <id> --link <kind>:<value>` / `--unlink …`: `jira`, `jira_linked`, `slack`, `url`, `pr`, `branch`, `session:herdr:<space>` (a warning names another task holding the same ticket, message or PR: tell me) |
 | parent | `astern update <id> --parent <Jira key>` |
 | status | `astern move <id> captured\|ready\|in_progress\|concluded\|dropped` (`--reason '…'`, one line, with `dropped`) |
-| park, unpark | `astern hold <id> '<why, one line>' --note-file -` (an `in_progress` task only), `astern resume <id>` |
+| park, unpark | `astern hold <id> '<why, one line>' --note-file -` (an `in_progress` task only; on a task already on hold, no `--note-file` keeps its note), `astern resume <id>` |
 
 Text from Jira, Slack or me never goes unquoted in a shell command: feed `--brief-file -` / `--note-file -` with a quoted heredoc (`<<'EOF'`), and single-quote titles, reasons and space names, writing an apostrophe inside as `'\''`.
 
