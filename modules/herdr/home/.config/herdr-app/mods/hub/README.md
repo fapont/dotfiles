@@ -46,7 +46,7 @@ A task's session asks with `astern ask` when it needs a decision (astern tells i
 waits in the Queue, and my answer, given on the board, is typed in the agent's terminal as one line: `Answer to <id>,
 already recorded on the task (<question>): <answer>`.
 
-- To the terminal of the session that asked (its `claude.session` label), else to the task's agent.
+- To the terminal of the session that asked (its `claude.session` label, set when the session starts), else to the task's agent.
 - Never at a permission prompt, which the line would answer: kept, and sent once the agent is not blocked (checked every 5 s).
 - No live agent: a toast says the answer is kept on the task. Dismiss sends nothing, nor does `astern answer` in a terminal.
 - The board's own questions (`repo`, `keep`, `close-ticket`) wake nobody.
