@@ -81,8 +81,7 @@ export const sessionName = (labels) => labels["hub.session"] === "spec" ? `Spec 
   : labels["hub.session"] === "triage" ? "Triage" : "Hub";
 
 // One of them in the shape queueOf() and the counters read an agent; null for any other terminal, or a finished one.
-// Not confirmed in the app's terminals(), so read here only: state, report.state, status_ms, created_ms. `status`:
-// "unknown" when the app says nothing of it. A finished turn is "done" until dismissed, then "idle".
+// `status`: "unknown" when the app says nothing of it. A finished turn is "done" until dismissed, then "idle".
 export function sessionAgent(t, dismissed = {}) {
   const labels = t.labels ?? {};
   if (!labels["hub.session"] || t.state === "finished") return null;
@@ -90,11 +89,12 @@ export function sessionAgent(t, dismissed = {}) {
   const handoff = labels["hub.handoff"];
   let status = report?.state === "working" ? "working" : report?.state === "blocked" || report?.state === "error" ? "blocked"
     : handoff || report?.state === "done" ? "done" : report?.state ? "idle" : "unknown";
-  const seq = [handoff, status, t.status_ms, report?.msg].join(":");
+  // shortcut: the same permission asked twice in one turn reads as one, so stays dismissed, until terminals() dates a status.
+  const seq = [handoff, status, report?.msg].join(":");
   if (status === "done" && dismissed[t.address] === seq) status = "idle";
   const name = sessionName(labels);
   return { address: t.address, session: labels["hub.session"], task: labels["hub.task"] ?? "", status, seq,
-    since: t.status_ms ?? (handoff ? handoff * 1000 : t.created_ms ?? 0), title: name, space_name: name };
+    since: handoff ? handoff * 1000 : t.created_ms ?? 0, title: name, space_name: name };
 }
 
 // What waits on me, most urgent first, oldest first within a kind: agents blocked on a permission, stuck, asking,

@@ -134,23 +134,39 @@ test("triage and spec: a session each with no space, one however many clicks, th
   // Given: a terminals() that does not list a new terminal yet
   const w = world();
   w.listed = false;
-  // When: two quick clicks, then a third before the app lists it
-  await Promise.all([hub.openSession("triage", "", "/hub triage"), hub.openSession("triage", "", "/hub triage")]);
-  await hub.openSession("triage", "", "/hub triage");
-  w.listed = true;
+  // When: two quick clicks, then a third before the app lists it, which it does while they wait
+  const exec = w.exec;
+  let waits = 0;
+  w.exec = (cmd, args) => {
+    if (cmd !== "sleep") return exec(cmd, args);
+    assert.ok(!w.ran.some(([c]) => c === "terminal.peek"), "peeked at before it is listed");
+    if (++waits === 4) w.listed = true;
+    return tick().then(ok);
+  };
+  const clicks = [hub.openSession("triage", "", "/hub triage"), hub.openSession("triage", "", "/hub triage")];
+  await tick();
+  await Promise.all([...clicks, hub.openSession("triage", "", "/hub triage")]);
   await hub.openSession("triage", "", "/hub triage");
   await hub.openSession("spec", "t-1", "Spec t-1 with the hub skill");
   await hub.openSession("spec", "t-2", "Spec t-2 with the hub skill");
   await hub.openSession("spec", "t-1", "Spec t-1 with the hub skill");
   // Then
   const flags = runs(w)[0].slice(1, runs(w)[0].indexOf("--"));
-  assert.deepEqual(flags, ["run", "--bg", "--no-parent", "--no-notify", "--json", "--label", "hub.session=triage", "--cwd", "/home/u"]);
+  assert.deepEqual(flags, ["run", "--bg", "--no-parent", "--no-notify", "--json", "--label", "hub.session=triage", "--cwd", "/home/u/.hub/work"]);
+  assert.ok(w.calls.findIndex((c) => c.join(" ") === "mkdir -p /home/u/.hub/work") < w.calls.indexOf(runs(w)[0]));
   assert.deepEqual(runs(w)[1].filter((x) => x.startsWith("hub.")), ["hub.session=spec", "hub.task=t-1"]);
   assert.equal(runs(w).length, 3);
   assert.deepEqual(runs(w).map((r) => r.slice(r.indexOf("--") + 1)), [["", "/hub triage"], ["t-1", "Spec t-1 with the hub skill"], ["t-2", "Spec t-2 with the hub skill"]]
     .map(([id, p]) => sessionArgv(id, "", p)));
   assert.deepEqual(w.ran.filter(([c]) => c === "terminal.peek").map(([, t]) => t), ["t10", "t10", "t10", "t11", "t12", "t11"]);
   assert.ok(!w.calls.some((c) => c[1] === "send") && !w.ran.some(([c]) => c === "space.new" || c === "agent.focus"));
+});
+
+test("triage: a terminal the app never lists is said, not peeked at", async () => {
+  const w = world();
+  w.listed = false;
+  await hub.openSession("triage", "", "/hub triage");
+  assert.deepEqual([w.ran, w.notes], [[], ["hub: triage session started, not shown"]]);
 });
 
 test("hub session: a command starts it as its first prompt, then is typed into it", async () => {

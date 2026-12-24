@@ -753,7 +753,7 @@ async function session(kind, task, prompt) {
     const argv = sessionArgv(task, await setting("start_claude"), prompt);
     if (!argv) throw new Error(`Not a task: ${task}`);
     const r = await must(sh("hc", ["run", "--bg", "--no-parent", "--no-notify", "--json", "--label", `hub.session=${kind}`,
-      ...(task ? ["--label", `hub.task=${task}`] : []), "--cwd", home(), "--", ...argv]));
+      ...(task ? ["--label", `hub.task=${task}`] : []), "--cwd", await workFolder(), "--", ...argv]));
     const { address } = JSON.parse(r.stdout);
     if (!address) throw new Error("hc run gave no terminal");
     setStarting(key, { at, address });
@@ -765,10 +765,22 @@ async function session(kind, task, prompt) {
   }
 }
 
+// The app learns of a terminal `hc run` made a moment later: until then terminal.peek fails ("no running terminal").
+// `sleep`: the mod has no timer outside a view.
+async function listed(address) {
+  for (let i = 0; i < 50; i++) {
+    if (terminals().some((t) => t.address === address)) return true;
+    await sh("sleep", ["0.2"]);
+  }
+  return false;
+}
+
 // The button of a session: peeks at it, started first if none lives.
 export async function openSession(kind, task, prompt) {
   const { address } = await session(kind, task, prompt);
-  if (address) focusAgent(address, { session: true });
+  if (!address) return;
+  if (await listed(address)) return focusAgent(address, { session: true });
+  notify({ title: `hub: ${kind} session started, not shown`, body: "Herdr does not list its terminal yet: open it again in a moment.", level: "warning" });
 }
 
 // Runs a /hub command in the hub session.

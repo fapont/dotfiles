@@ -264,7 +264,7 @@ small `hub-routine.*` folder in the temporary folder. The rail's `↻` does not 
 ## Board sessions
 
 Triage and Spec are conversations, each in a session of its own: a herdr-core terminal with **no space** (so not in
-Spaces), labelled `hub.session=triage|spec|hub` (a spec also `hub.task=<id>`), in the home folder. Its command is
+Spaces), labelled `hub.session=triage|spec|hub` (a spec also `hub.task=<id>`), in `~/.hub/work`. Its command is
 `start_claude` of `~/.hub/state.yaml` (default `claude`) from `zsh -lic`, under fnox when there is one, its first prompt
 the last argument; a spec runs under `astern exec <id>`, so its cost counts for the task.
 
