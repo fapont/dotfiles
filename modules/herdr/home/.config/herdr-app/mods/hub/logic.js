@@ -101,10 +101,12 @@ export function sessionAgent(t, dismissed = {}) {
 // my PRs ready to merge, then agents that finished a turn I haven't looked at (Herdr's "done" turns "idle" once seen).
 // An agent dismissed at its current state (seq) stays out until its state changes.
 export const QUEUE_KINDS = ["blocked", "stuck", "failed", "ask", "decision", "merge", "review", "done"];
-export function queueOf(agents, labelOf, dismissed = {}, prs = [], tasks = [], decisions = [], followups = []) {
+// `asking`: the terminals of agents with an open question, whose decision row stands for their `ask` and `done` rows.
+export function queueOf(agents, labelOf, dismissed = {}, prs = [], tasks = [], decisions = [], followups = [], asking = new Set()) {
   const kindOf = (a) => (a.status === "working" ? null : a.status === "blocked" ? "blocked" : turnOf(labelOf(a.address)) ?? (a.status === "done" ? "done" : null));
   const items = [
-    ...agents.map((a) => ({ kind: kindOf(a), agent: a, since: a.since ?? 0 })).filter((x) => x.kind && dismissed[x.agent.address] !== x.agent.seq),
+    ...agents.map((a) => ({ kind: kindOf(a), agent: a, since: a.since ?? 0 })).filter((x) => x.kind && dismissed[x.agent.address] !== x.agent.seq
+      && !(asking.has(x.agent.address) && (x.kind === "ask" || x.kind === "done"))),
     ...prs.filter((pr) => prState(pr)[2] === "Merge").map((pr) => ({ kind: "merge", pr, since: pr.updated ?? 0 })),
     // A repo question shows while its task is open with no repo; any other, on its task even closed.
     ...decisions.filter((d) => d.state === "open").map((d) => ({ kind: "decision", decision: d, since: d.asked_at,
@@ -323,8 +325,8 @@ export function taskOfPr(d, pr) {
 }
 
 // Text from outside as one printable line, as astern takes a name or a reason.
-export const oneLine = (s) => Array.from(String(s ?? "")
-  .replace(/[\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, " ").trim()).slice(0, 200).join("");
+export const oneLine = (s, max = 200) => Array.from(String(s ?? "")
+  .replace(/[\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, " ").trim()).slice(0, max).join("");
 
 // Runs `cmd` under `astern run`. Whoever creates $d/ran first runs the command: the shell astern starts, or this one,
 // plainly, when astern did not get that far (missing, old, refusing, or silent for 20 s, then killed). Never both,

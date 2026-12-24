@@ -14,7 +14,6 @@ function hook(labels) {
     stub("herdr-app", `case $1 in status) echo '{"agent":"t1"}';; ls) echo '{"spaces":[{"id":"sp1","name":"my space"}]}';; esac`);
     stub("terminal-notifier", `printf '%s\\n' "$@" >"${dir}/sent"`);
     fs.writeFileSync(`${dir}/get.json`, JSON.stringify({ labels }));
-    const script = new URL("../../../../../../agents/home/.config/claude/hooks/herdr-turn.sh", import.meta.url).pathname;
     const r = spawnSync("sh", [script, "blocked"], { input: JSON.stringify({ message: "Bash?" }), encoding: "utf8",
       env: { HOME: dir, HC_TERMINAL_ID: "t5", PATH: `${dir}:${process.env.PATH}` } });
     assert.equal(r.status, 0, r.stderr);
@@ -25,6 +24,52 @@ function hook(labels) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
+
+const script = new URL("../../../../../../agents/home/.config/claude/hooks/herdr-turn.sh", import.meta.url).pathname;
+
+// `stop` with a stub astern that notes its arguments and stdin. `hang`: it then never answers.
+async function stop(message, env = {}, { hang = false, exit = 0 } = {}) {
+  const dir = fs.mkdtempSync(`${tmpdir()}/hub-report-test-`);
+  try {
+    const stub = (name, body) => fs.writeFileSync(`${dir}/${name}`, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    stub("astern", `{ echo "$*"; cat; } >"${dir}/tmp"; mv "${dir}/tmp" "${dir}/report"; ${hang ? "exec sleep 5" : `exit ${exit}`}`);
+    for (const name of ["hc", "herdr-app", "terminal-notifier"]) stub(name, `echo x >>"${dir}/herdr"`);
+    const at = Date.now();
+    const r = spawnSync("sh", [script, "stop"], { input: JSON.stringify({ last_assistant_message: message, session_id: "s-1" }),
+      encoding: "utf8", env: { HOME: dir, PATH: `${dir}:${process.env.PATH}`, ASTERN_TASK: "t-1", ...env } });
+    const took = Date.now() - at;
+    // Sent in the background, up to 400 ms after the start on macOS. With no report, all of the wait passes.
+    for (let i = 0; i < 200 && !fs.existsSync(`${dir}/report`); i++) await new Promise((done) => setTimeout(done, 10));
+    const report = fs.existsSync(`${dir}/report`) ? fs.readFileSync(`${dir}/report`, "utf8") : null;
+    return { status: r.status, out: r.stdout + r.stderr, took, report, herdr: fs.existsSync(`${dir}/herdr`) };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+const HANDOFF = "**Done**: it.\n**Proof**: tests pass.";
+
+test("Stop hook: a handoff is recorded as the task's report, in Herdr or not", async () => {
+  const outside = await stop(HANDOFF);
+  assert.deepEqual([outside.status, outside.out, outside.herdr], [0, "", false]);
+  assert.equal(outside.report, `report --author=claude:s-1\n${HANDOFF}\n`);
+  assert.ok((await stop(HANDOFF, { HC_TERMINAL_ID: "t5" })).report);
+  for (const message of ["Done: it\nProof: seen", "- **Done:** it\n- **Proof:** seen", "> 1. Done : it\n> 2. Proof : seen", "## Done\n\n- it\n\n## Proof\n\n- seen"])
+    assert.ok((await stop(message)).report, message);
+});
+
+test("Stop hook: no report for another turn, nor outside a task's own session", async () => {
+  const cases = [["I am done: the proof: none", {}], ["**Done**: it.", {}], ["Done with it.\nProof that it works is missing.", {}],
+    [HANDOFF, { ASTERN_TASK: "" }], [HANDOFF, { ASTERN_RUN: "r-1" }], [HANDOFF, { ASTERN_DEFINING: "t-1" }]];
+  await Promise.all(cases.map(async ([message, env]) =>
+    assert.equal((await stop(message, env)).report, null, `${message} ${JSON.stringify(env)}`)));
+});
+
+test("Stop hook: an astern that hangs or has no report neither holds nor fails the turn", async () => {
+  const hung = await stop(HANDOFF, {}, { hang: true });
+  assert.ok(hung.took < 2000, `${hung.took} ms`);
+  const old = await stop(HANDOFF, {}, { exit: 2 });
+  assert.deepEqual([hung.status, old.status, old.out], [0, 0, ""]);
+});
 
 test("Stop hook: a board session is named by its kind and the click peeks; a space's agent is focused", () => {
   const peek = `do terminal.peek '{"terminal":"t5"}'`;

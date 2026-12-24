@@ -403,6 +403,75 @@ test("answer: given on the board, it is recorded as mine", async () => {
   assert.deepEqual(calls, [["answer", "d-1", "--author=board", "--", "yes"], ["answer", "d-2", "--author=board", "--text=typed"]]);
 });
 
+const SID = "0123abcd-0000-4000-8000-000000000000";
+const question = (o) => ({ id: "d-1", task: "t-1", key: "scope", state: "open", question: "Which one?", author: `claude:${SID}`, ...o });
+// t1 is the session that asked; `sent`: what is typed in terminals.
+function asked(status = "idle") {
+  const w = world();
+  w.status = status;
+  w.agents = () => (w.status ? [{ address: "t1", space: "sp1", app: "claude-code", status: w.status }] : []);
+  w.sent = [];
+  const exec = w.exec;
+  w.exec = (cmd, args) => (cmd === "hc" && args[0] === "send" && w.sent.push(args.slice(1)), exec(cmd, args));
+  seed(w);
+  return w;
+}
+
+test("answer: an agent's question has it typed in the agent's terminal, on one line", async () => {
+  // Given
+  const w = asked();
+  // When
+  await hub.answerDecision(question(), ["a", "b"]);
+  await hub.answerDecision(question({ id: "d-2" }), [`one\ntwo ${"x".repeat(300)}`], { free: true });
+  // Then
+  assert.deepEqual(w.sent, [["t1", "Answer to d-1, already recorded on the task (Which one?): a, b"], ["t1", `Answer to d-2, already recorded on the task (Which one?): one two ${"x".repeat(300)}`]]);
+});
+
+test("answer: the session that asked before the task's agent, else the task's agent", async () => {
+  // Given: two agents in the task's space, t2 the one that asked
+  const w = asked();
+  w.agents = () => ["t1", "t2"].map((address) => ({ address, space: "sp1", app: "claude-code", status: "idle" }));
+  w.terminals = () => [{ address: "t2", labels: { "claude.session": SID } }];
+  w.store["hub.data"].tasks = [{ id: "t-1", herdr: "sp1" }];
+  w.task.links = [{ kind: "session", value: "herdr:sp1" }];
+  // When
+  await hub.answerDecision(question(), ["a"]);
+  await hub.answerDecision(question({ id: "d-2", author: "claude:gone" }), ["a"]);
+  // Then
+  assert.deepEqual(w.sent.map((s) => s[0]), ["t2", "t1"]);
+});
+
+test("answer: kept at a permission prompt, then sent once, by two copies of the mod", async () => {
+  // Given
+  const w = asked("blocked");
+  const other = await import("./data.js?copy");
+  // When
+  await hub.answerDecision(question(), ["a"]);
+  await other.settleAnswers();
+  assert.deepEqual([w.sent, w.store["hub.answers"].length], [[], 1]);
+  w.status = "idle";
+  await Promise.all([hub.settleAnswers(), other.settleAnswers()]);
+  await hub.settleAnswers();
+  // Then
+  assert.deepEqual([w.sent.length, w.store["hub.answers"]], [1, []]);
+});
+
+test("answer: with no live agent nothing is sent, and it is said", async () => {
+  const w = asked(null);
+  await hub.answerDecision(question(), ["a"]);
+  await hub.settleAnswers();
+  assert.deepEqual([w.sent, w.notes.filter((n) => /kept on the task/.test(n)).length], [[], 1]);
+});
+
+test("answer: the board's own questions, mine and a dismissed one wake nobody", async () => {
+  const w = asked();
+  for (const key of ["repo", "keep", "close-ticket"]) await hub.answerDecision(question({ key }), ["a"]);
+  await hub.answerDecision(question({ author: "board" }), ["a"]);
+  w.decisions.push(question());
+  await hub.withdrawDecision(question());
+  assert.deepEqual(w.sent, []);
+});
+
 test("done button: an open linked PR is said", async () => {
   // Given
   const w = world();

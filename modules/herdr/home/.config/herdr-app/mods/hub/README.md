@@ -29,6 +29,8 @@ instead of touring the spaces:
 
 The agents of the spaces and the board sessions (Board sessions) are in it alike.
 
+An agent with an open question of its own (Questions of an agent) has no `?` nor `✓` row: the decision stands for it.
+
 A row shows the space, the gist (the question, the `⛔` line, else the handoff's **Done** line), and how long it waits;
 click it to unfold the agent's **handoff**: all it said when its turn ended. Open goes to the agent, `✕` drops it until
 its state changes. `⌘J` walks the queue's agents in this order.
@@ -37,6 +39,23 @@ Handoffs: the Claude Stop hook (`modules/agents/.../hooks/herdr-turn.sh`) saves 
 `~/.hub/handoffs/<terminal>.md` and labels the terminal (`hub.ask`: `⛔ …` / `❓ …` / `✓ finished`, `hub.handoff`: when).
 `AGENTS.md` asks agents to end a hand-back with **Done** / **Proof** / **You decide** / `⛔`. Only what needs me notifies
 at once; a finished turn waits in the Queue silently.
+
+## Questions of an agent
+
+A task's session asks with `astern ask` when it needs a decision (astern tells it to, at session start). The decision
+waits in the Queue, and my answer, given on the board, is typed in the agent's terminal as one line: `Answer to <id>,
+already recorded on the task (<question>): <answer>`.
+
+- To the terminal of the session that asked (its `claude.session` label), else to the task's agent.
+- Never at a permission prompt, which the line would answer: kept, and sent once the agent is not blocked (checked every 5 s).
+- No live agent: a toast says the answer is kept on the task. Dismiss sends nothing, nor does `astern answer` in a terminal.
+- The board's own questions (`repo`, `keep`, `close-ticket`) wake nobody.
+- While it is open, the agent has no `?` nor `✓` row (`✋` and `⛔` stay). The decision counts in "need you" and in the
+  Dock badge, and `⌘J` goes to the agent that asked.
+
+A turn that ends on a handoff (a **Done** and a **Proof** label) is recorded on the task by the Stop hook (`astern
+report`), in Herdr or not. The report, and the instruction to ask, need astern 0.0.9: an older one works as before.
+Sessions may run `astern ask`, `withdraw` and `decisions` without asking.
 
 ## Tasks page
 
@@ -175,7 +194,7 @@ a proxy URL with its password if it has one, and astern's token in the logs expo
 
 For the task shown in the center, an icon rail switches between:
 
-- **Brief**: the task's brief and its hold note (`astern show <id> --json`), and its **Activity**: runs, decisions and
+- **Brief**: the task's brief, its hold note and its last **Report** (`astern show <id> --json`), and its **Activity**: runs, decisions and
   moves (`astern log <id> --json`), newest first, the last 50 rows, runs of one name in a row as one. Read only for that
   task while Activity is shown (each click, then every minute): `log` slows down with thousands of runs. A run with no
   end shows as `not ended` (running or interrupted).

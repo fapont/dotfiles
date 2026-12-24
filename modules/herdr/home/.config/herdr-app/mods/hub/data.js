@@ -167,8 +167,26 @@ export function boardSessions() {
 // Every agent that can wait on me: those of the spaces, and the board sessions.
 export const allAgents = () => [...agents(), ...boardSessions()];
 
+// The terminals of the session a question's author names; null when no agent asked. The one place that knows how a
+// harness marks its sessions: another one is a case here.
+export function authorTerminals(author) {
+  const id = /^claude:(.+)$/.exec(author ?? "")?.[1];
+  return id ? terminals().filter((t) => t.labels?.["claude.session"] === id).map((t) => t.address) : null;
+}
+// The live agent to answer: the author's own session, else the task's agent.
+function authorAgent(author, task) {
+  const own = authorTerminals(author);
+  return own && (allAgents().find((a) => own.includes(a.address)) ?? agentOf(task));
+}
+
 // What waits on me (logic.queueOf): agents blocked, stuck, asking or done unseen, and my PRs ready to merge.
-export const queue = (d = data()) => queueOf(allAgents(), ask, shared("hub.dismissed") ?? {}, d?.mine ?? [], d?.tasks ?? [], d?.decisions ?? [], followups());
+// An agent's question carries its live agent as `asker`, for the counters and ⌘J.
+export function queue(d = data()) {
+  const decisions = d?.decisions ?? [];
+  const asking = new Set(decisions.filter((x) => x.state === "open").flatMap((x) => authorTerminals(x.author) ?? []));
+  const items = queueOf(allAgents(), ask, shared("hub.dismissed") ?? {}, d?.mine ?? [], d?.tasks ?? [], decisions, followups(), asking);
+  return items.map((x) => (x.decision ? { ...x, asker: authorAgent(x.decision.author, x.task) } : x));
+}
 // The urgent part: agents blocked on a permission, stuck, or whose turn ended on a question.
 export const needs = () => queue().filter((x) => ["blocked", "stuck", "ask"].includes(x.kind)).map((x) => x.agent);
 // What an agent said when its turn ended, written by the Stop hook (herdr-turn.sh).
@@ -731,8 +749,34 @@ export async function pollFollowups() {
 export async function answerDecision(decision, answers, { free = false } = {}) {
   const r = await astern("answer", decision.id, BY_ME, ...(free ? [`--text=${answers[0]}`] : ["--", ...answers]));
   if (r.code !== 0) failed(`${decision.task}: not answered`, r);
+  else keepAnswer(decision, answers.join(", "));
   await reloadTasks();
+  await settleAnswers();
   return r.code === 0;
+}
+
+// ---- The answer to an agent's question, typed in its terminal (README, "Questions of an agent") ----
+// The board's own questions, whoever asked under their key: nobody to wake.
+const BOARD_KEYS = ["repo", "keep", "close-ticket"];
+const unsent = () => shared("hub.answers") ?? [];
+
+function keepAnswer({ id, task, key, author, question }, answer) {
+  if (BOARD_KEYS.includes(key) || !authorTerminals(author)) return;
+  // The agent is told to record an answer given in its conversation: this one is.
+  const line = `Answer to ${id}, already recorded on the task (${oneLine(question)}): ${oneLine(answer, Infinity)}`;
+  setShared("hub.answers", [...unsent().filter((x) => x.id !== id), { id, task, author, line, at: Date.now() }]);
+}
+
+// Sends what is kept. An agent at a permission prompt is left for later: the line would answer the prompt.
+export async function settleAnswers() {
+  for (const x of unsent()) {
+    const agent = authorAgent(x.author, data()?.tasks.find((t) => t.id === x.task));
+    // Once across copies of the mod.
+    if (agent?.status === "blocked" || !(await claim(`answer.${x.id}.${x.at}`))) continue;
+    setShared("hub.answers", unsent().filter((y) => y.id !== x.id));
+    if (agent) await say(agent.address, x.line);
+    else notify({ title: `${x.task}: answer kept on the task`, body: "No live agent to send it to." });
+  }
 }
 
 export async function withdrawDecision(decision) {
