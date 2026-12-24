@@ -112,7 +112,7 @@ Never transition Jira tickets or remove Slack saved items during triage; tell me
    `<claude>` = `astern exec <id> -- fnox exec -- claude "$(astern show <id> --json | jq -r .brief)"`
    - repo cloned (`~/Doctolib/<repo>/.git` exists): `git fetch -q origin <branch> 2>/dev/null; cd "$(wt switch <branch> --no-cd -x pwd 2>/dev/null || wt switch --create <branch> --no-cd -x pwd)" && <claude>`. The fetch makes a branch that exists on origin (someone else's PR to review, a task resumed elsewhere) known to `wt`, which then tracks it; only a branch nowhere yet is created. `-x pwd` prints the worktree's path: wt's own cd does not follow in `zsh -lic`, and Claude must start in the worktree (the app's diff panel reads its folder).
    - repo not cloned: `wt-clone git@github.com:doctolib/<repo>.git ~/Doctolib/<repo> && cd "$(wt switch --create <branch> --no-cd -x pwd)" && <claude>`
-   - no repo: `<claude>`
+   - no repo: `mkdir -p ~/.hub/work && cd ~/.hub/work && <claude>` (in `~`, Claude Code asks to trust the folder at each session)
 3. `astern update <id> --link session:herdr:<sp>` (with `--unlink session:herdr:<old>` if it still has one; a task with a repo and no `branch` link gets `--link branch:<branch>` too: without it or a Jira key the board never sees its PRs), then `astern move <id> in_progress`. If the task has a Jira key not already "En cours", always move it to "En cours" (`transitionJiraIssue`, transition id `31`), without asking.
 4. Say how to jump in: `herdr-app do space.select '{"id":"<sp>"}'`.
 

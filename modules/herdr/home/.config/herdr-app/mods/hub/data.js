@@ -255,6 +255,13 @@ async function readyTask(f) {
   return task;
 }
 
+// Where a session with no repo runs: Claude Code asks to trust my home at each session, any other folder once.
+async function workFolder() {
+  const dir = `${home()}/.hub/work`;
+  await must(sh("mkdir", ["-p", dir]));
+  return dir;
+}
+
 // Space, links and status: all three or none.
 async function openSpace(task, { folder, brief, branch }) {
   const argv = sessionArgv(task.id, await setting("start_claude"), brief);
@@ -291,7 +298,7 @@ export async function startTask(id) {
     let task = await readyTask(f);
     if (!task) return;
     const [repo] = task.repos;
-    let folder = home(), branch;
+    let folder, branch;
     if (repo) {
       if (!isRepo(repo)) throw new Error(`Not a folder of ~/Doctolib: ${repo}`);
       branch = task.branch ?? branchName(task);
@@ -300,7 +307,7 @@ export async function startTask(id) {
       if (!folder) throw new Error("The worktree was not reported.");
       // A clone takes minutes: the task may have moved on.
       if (!(task = await readyTask(f))) return;
-    }
+    } else folder = await workFolder();
     const section = await readTextFile(`${home()}/.agents/skills/hub/when-done.md`).catch(() => null);
     if (!section?.trim()) throw new Error("The hub skill's when-done.md is not there: mise run skills.");
     const brief = withWhenDone(task.brief, section.replaceAll("<id>", id));
