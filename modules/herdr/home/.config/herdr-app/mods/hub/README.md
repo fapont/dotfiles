@@ -57,6 +57,17 @@ A turn that ends on a handoff (a **Done** and a **Proof** label) is recorded on 
 report`), in Herdr or not. The report, and the instruction to ask, need astern 0.0.9: an older one works as before.
 Sessions may run `astern ask`, `withdraw` and `decisions` without asking.
 
+## What the board records
+
+With astern 0.0.10 (`astern record`), the board hands astern the facts it sees; an older one records nothing and says
+nothing. Figures and names only: no message, comment, title or check name.
+
+- **Wakes**: each time the board types its own words to a task's agent, so that the turn does not read as mine. Recorded
+  as the message is typed, with why: `CI red`, `CI green`, `changes requested`, `review comments`, `conflicts`,
+  `answer d-012`, or `review` (my diff comments). That covers PR watch, a PR card's button, an answer, and the right
+  panel's review comments and diff review. A sidebar reply and `/hub …` commands are mine: no wake. A record that fails
+  is dropped, and never holds the message.
+
 ## Tasks page
 
 The hub tasks (`astern list --all --json`) as a Kanban: Captured · Ready · In progress · Review · Merged · On hold (· Done).

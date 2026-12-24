@@ -193,7 +193,25 @@ export const needs = () => queue().filter((x) => ["blocked", "stuck", "ask"].inc
 export const handoffFile = (address) => `${home()}/.hub/handoffs/${address}.md`;
 export const dismiss = (a) => setShared("hub.dismissed", { ...(shared("hub.dismissed") ?? {}), [a.address]: a.seq });
 
-export async function say(terminal, text) {
+// An astern without `record` (before 0.0.10) is a usage error: nothing more is asked of it until an update moves it.
+let noRecord = null;
+const canRecord = () => noRecord !== bin("astern");
+async function record(task, facts) {
+  await freshBins();
+  const astern = bin("astern");
+  if (noRecord === astern) return 2;
+  const r = await sh("zsh", ["-fc", 'print -rn -- "$3" | $1 record $2', "zsh", astern, task, JSON.stringify(facts)]);
+  if (r.code === 2) noRecord = astern;
+  return r.code;
+}
+
+// `wake`, { task, why }: the board's own message, recorded on the task. Dated just before it is typed, and not
+// awaited, so that a slow or failing astern never holds the message back.
+export async function say(terminal, text, wake) {
+  if (wake?.task) {
+    const session = terminals().find((t) => t.address === terminal)?.labels?.["claude.session"] ?? null;
+    record(wake.task, { fact: "wake", session, by: "board", why: wake.why, at: Date.now() }).catch(() => {});
+  }
   const r = await sh("hc", ["send", terminal, text]);
   if (r.code !== 0) notify({ title: `hub: send to ${terminal} failed`, body: r.stderr.trim(), level: "error" });
 }
@@ -773,7 +791,7 @@ export async function settleAnswers() {
     // Once across copies of the mod.
     if (agent?.status === "blocked" || !(await claim(`answer.${x.id}.${x.at}`))) continue;
     setShared("hub.answers", unsent().filter((y) => y.id !== x.id));
-    if (agent) await say(agent.address, x.line);
+    if (agent) await say(agent.address, x.line, { task: x.task, why: `answer ${x.id}` });
     else notify({ title: `${x.task}: answer kept on the task`, body: "No live agent to send it to." });
   }
 }

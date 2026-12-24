@@ -182,7 +182,7 @@ export const panel = {
     const shown = this.threads.filter((x) => this.showBots || !x.bot);
     const send = (list, cx) => {
       if (!agent || !list.length) return;
-      say(agent.address, commentsMessage(list));
+      say(agent.address, commentsMessage(list), { task: task.id, why: "review comments" });
       for (const x of list) this.sent.add(x.id);
       notify({ title: "Comments sent", body: `${list.length} to ${task.id}'s agent`, level: "success" });
       cx.notify();

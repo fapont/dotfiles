@@ -73,6 +73,10 @@ export function prActions(prs) {
   ].filter(([, l]) => l).map(([label, l, text]) => [label, text.replace("{}", l)]);
 }
 
+// Why the board woke an agent, by the action it asks for (astern's wake).
+export const WAKE_WHY = { "Fix CI": "CI red", "Resolve conflicts": "conflicts", "Address review": "changes requested",
+  "Address comments": "review comments", "Mark ready": "CI green" };
+
 // How an agent's turn ended, from the label the Stop hook sets (hub.ask): "ask" (a question), "stuck" (⛔), or null.
 export const turnOf = (label) => (label?.startsWith("⛔") ? "stuck" : label?.startsWith("❓") ? "ask" : null);
 

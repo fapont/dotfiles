@@ -472,6 +472,55 @@ test("answer: the board's own questions, mine and a dismissed one wake nobody", 
   assert.deepEqual(w.sent, []);
 });
 
+// The `astern record` calls and what is typed, in order.
+function recording(w, code = () => Promise.resolve(ok())) {
+  const log = [];
+  const exec = w.exec;
+  w.exec = (cmd, args, o) => {
+    if (cmd === "zsh" && args[0] === "-fc") return log.push(["record", args[4], JSON.parse(args[5])]), code();
+    if (cmd === "hc" && args[0] === "send") log.push(["send", args[2], Date.now()]);
+    return exec(cmd, args, o);
+  };
+  return log;
+}
+
+test("wake: an answer is recorded on its task as a wake, dated before it is typed", async () => {
+  // Given
+  const w = asked();
+  const log = recording(w);
+  // When
+  await hub.answerDecision(question(), ["a"]);
+  // Then
+  const [record, send] = ["record", "send"].map((kind) => log.find((x) => x[0] === kind));
+  const { at, ...fact } = record[2];
+  assert.deepEqual([record[1], fact], ["t-1", { fact: "wake", session: SID, by: "board", why: "answer d-1" }]);
+  assert.ok(at <= send[2]);
+});
+
+test("wake: a record that fails or never ends does not hold the message, nor is one made without a task", async () => {
+  const w = asked();
+  let failing = () => new Promise(() => {});
+  const log = recording(w, () => failing());
+  await hub.say("t1", "one", { task: "t-1", why: "CI red" });
+  failing = () => Promise.reject(new Error("boom"));
+  await hub.say("t1", "two", { task: "t-1", why: "CI red" });
+  await hub.say("t1", "mine");
+  await hub.say("t1", "no task", { why: "CI red" });
+  assert.deepEqual([log.filter((x) => x[0] === "send").length, log.filter((x) => x[0] === "record").length, w.notes], [4, 2, []]);
+});
+
+test("record: an astern without it is asked once, and nothing is said", async () => {
+  const w = asked();
+  w.store["hub.bin"] = { astern: "/old/astern" };
+  const log = recording(w, () => Promise.resolve(no("unrecognized subcommand 'record'", 2)));
+  const other = await import("./data.js?old");
+  for (const text of ["one", "two"]) {
+    await other.say("t1", text, { task: "t-1", why: "CI red" });
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.deepEqual([log.map((x) => x[0]).filter((x) => x === "record").length, log.filter((x) => x[0] === "send").length, w.notes], [1, 2, []]);
+});
+
 test("done button: an open linked PR is said", async () => {
   // Given
   const w = world();
