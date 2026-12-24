@@ -542,7 +542,9 @@ const TREE = `print -u2 -r -- ${RUN_MARK}
 repo=$1 branch=$2 dir=$HOME/Doctolib/$1
 fail() { print -u2 -r -- "\${1//$'\\n'/ }"; exit 1 }
 [[ $branch != -* && $(git check-ref-format --branch $branch 2>/dev/null) == $branch ]] || fail "Not a branch name: $branch"
-if [[ ! -e $dir/.git ]]; then out=$(wt-clone git@github.com:doctolib/$repo.git $dir 2>&1) || fail "Not cloned: $out"; fi
+if [[ ! -e $dir/.git ]]; then
+  out=$(wt-clone git@github.com:doctolib/$repo.git $dir 2>&1) || { rmdir $dir 2>/dev/null; fail "Not cloned: $out" }
+fi
 cd $dir || fail "No folder $dir"
 git fetch -q origin $branch 2>/dev/null
 p=$(wt switch $branch --no-cd -x pwd 2>/dev/null) || p=$(wt switch --create $branch --no-cd -x pwd 2>&1) || fail "No worktree: $p"

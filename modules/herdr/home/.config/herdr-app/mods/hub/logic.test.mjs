@@ -804,6 +804,17 @@ test("start: a branch git refuses, a failed clone or a failed switch report no w
   });
 });
 
+test("start: a failed clone leaves no empty folder, which would pass for a repo; one with files stays", async () => {
+  const { treeArgs } = await import("./logic.js");
+  const { existsSync } = await import("node:fs");
+  for (const [more, left] of [["", false], ["touch $2/notes;", true]])
+    await login(treeArgs("web", "x"), `wt-clone() { mkdir -p $2; ${more} print -u2 'no access'; return 1 }`, (r, home) => {
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, /Not cloned: no access/);
+      assert.equal(existsSync(`${home}/Doctolib/web`), left);
+    });
+});
+
 test("start: the session runs under astern exec, the command split on spaces, the brief one last argument", async () => {
   const { sessionArgv } = await import("./logic.js");
   const stubs = `astern() { print -rl -- "$@" >$HOME/argv }\npath=()`;

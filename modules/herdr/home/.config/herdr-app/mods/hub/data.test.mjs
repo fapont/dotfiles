@@ -679,15 +679,19 @@ test("start: branch, brief, space, links, status, then the ticket, with no /hub 
   assert.deepEqual(hub.followups().map((f) => f.name), ["start-ticket"]);
 });
 
-test("start: no repo starts in my home with no git step; a linked branch and the command setting are kept", async () => {
+test("start: no repo starts in ~/.hub/work with no git step; a linked branch and the command setting are kept", async () => {
   // Given
   const w = ready({ repos: [], links: [{ kind: "session", value: "herdr:spOld" }] });
   w.settings.start_claude = "codex --full";
+  const made = [];
+  const exec = w.exec;
+  w.exec = (cmd, args, opts) => (cmd === "mkdir" ? (made.push(args.join(" ")), Promise.resolve(ok())) : exec(cmd, args, opts));
   // When
   await hub.startTask("t-1");
   // Then
   assert.deepEqual(did(w), ["brief", "space", "link", "move"]);
-  assert.deepEqual([detail(w, "space").folder, detail(w, "space").argv.at(-2)], ["/home/u", "codex --full"]);
+  assert.deepEqual([detail(w, "space").folder, detail(w, "space").argv.at(-2)], ["/home/u/.hub/work", "codex --full"]);
+  assert.deepEqual(made, ["-p /home/u/.hub/work"]);
   assert.deepEqual(detail(w, "link"), ["--link", "session:herdr:sp9", "--unlink", "session:herdr:spOld"]);
   assert.deepEqual(w.runs, [], "no ticket");
 

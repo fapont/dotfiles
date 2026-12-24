@@ -86,7 +86,8 @@ side by side, and a second click on the same task does nothing. In order:
 1. the task is read again: still `ready`, with a brief;
 2. with a repo (the first one), its worktree, in a `zsh -lic` of its own: `wt-clone` when `~/Doctolib/<repo>` is missing,
    `git fetch`, then `wt switch`, `--create` for a branch nowhere yet. The branch is the task's `branch` link, else
-   `<ticket key or task id>-<slug of the title>`. Without a repo: `~`, no git;
+   `<ticket key or task id>-<slug of the title>`. Without a repo: `~/.hub/work`, no git
+   (Claude Code asks to trust it once; in `~` it asks at each session);
 3. the brief's `## When done` is added or replaced, with the text of the skill's `when-done.md`;
 4. a space in that folder, its session `astern exec <id> -- fnox exec -- <start_claude> <brief>` (fnox when there is one);
 5. the `session:herdr:` and `branch` links, then `in_progress`. A step that fails leaves the task `ready`, the links and
