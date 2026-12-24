@@ -484,8 +484,8 @@ export function keepTasks(prev, next) {
   if (!prev) return next;
   const later = prev.tasksAt > next.tasksAt;
   if (!later && next.astern) return next;
-  const { tasks, done, closed, decisions } = prev;
-  return { ...next, tasks, done, closed, decisions, ...(later && { astern: prev.astern, old: prev.old, notice: prev.notice, tasksAt: prev.tasksAt }) };
+  const { tasks, done, closed, decisions, lessons } = prev;
+  return { ...next, tasks, done, closed, decisions, ...(lessons && { lessons }), ...(later && { astern: prev.astern, old: prev.old, notice: prev.notice, tasksAt: prev.tasksAt }) };
 }
 
 // ---- Closing a task: the board concludes it, then background runs prepare and do what needs my yes ----
@@ -522,6 +522,20 @@ const claimKey = (d) => `${d.id}.${d.closed_at}`;
 
 export const doneWarning = (openPrs, ghKnown, dirty) => [openPrs ? "open PR" : !ghKnown && "PRs unknown",
   dirty === null ? "tree unchecked" : dirty && "uncommitted"].filter(Boolean).join(", ");
+
+export const KEEP_QUESTION = "Which lessons should be kept?";
+// A decision's limit.
+export const MAX_OPTIONS = 20;
+// The options of that question: what an `open` one proposes that is no recorded lesson (the `close` run's), then the
+// newest lessons (given oldest first) that fit; `mine`, just typed, always among them.
+export function keepOptions(lessons, open = [], mine) {
+  const texts = lessons.map((l) => l.text);
+  const proposed = open.filter((o) => !texts.includes(o));
+  const typed = mine === undefined ? [] : [mine];
+  const rest = texts.filter((x) => x !== mine);
+  const room = Math.max(0, MAX_OPTIONS - proposed.length - typed.length);
+  return [...proposed, ...rest.slice(Math.max(0, rest.length - room)), ...typed];
+}
 
 // The last line a run must end with: `claude -p` exits 0 even when it could not do what it was asked.
 const OK = "HUB-OK";
@@ -653,7 +667,7 @@ lessons=$(print -r -- $reply | command grep -v '^\`\`\`' | jq -Rsce 'split("[") 
   | select(length > 0 or ($all | length) == 0) | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end) | .[:7]') || fail "not the lessons: $last"
 opts=(--option=\${(f)^"$(print -r -- $lessons | jq -r '.[]')"})
 if [[ $lessons != '[]' ]]; then
-  astern ask $id 'Which lessons should be kept?' --key keep --multi $opts >/dev/null || fail "the question was not asked"
+  astern ask $id '${KEEP_QUESTION}' --key keep --multi $opts >/dev/null || fail "the question was not asked"
 fi
 print HUB-OK`;
 

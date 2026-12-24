@@ -22,7 +22,7 @@ function world() {
   const w = {
     task: { id: "t-1", title: "x", status: "in_progress", repos: [], links: [{ kind: "jira", value: "AB-1" }, { kind: "session", value: "herdr:sp1" }] },
     others: [], decisions: [], openPrs: [], linked: { state: "MERGED" }, ghDown: false, dirs: new Set(), mkdirError: null, moveRefused: false,
-    treeLost: false, differs: false, asks: [], runs: [], closed: [], notes: [], store: {},
+    treeLost: false, differs: false, lessons: [], lessonsExit: 0, askRefused: false, asks: [], runs: [], closed: [], notes: [], store: {},
   };
   w.shared = (k) => w.store[k];
   w.setShared = (k, v) => (w.store[k] = v);
@@ -44,7 +44,27 @@ function world() {
         w.task.status = "concluded";
         return ok();
       }
-      if (a === "ask") { w.asks.push(args.slice(1)); return ok({ id: "d-9", differs: w.differs }); }
+      if (a === "lessons") return w.lessonsExit ? no("lessons: nope", w.lessonsExit) : ok(w.lessons);
+      if (a === "learn") {
+        const text = args.at(-1);
+        if (text.length > 200) return no("the text is too long", 2);
+        const held = w.lessons.find((l) => l.text === text);
+        if (!held) w.lessons.push({ text });
+        return ok({ created: !held, lesson: { text } });
+      }
+      if (a === "withdraw") { w.decisions.find((d) => d.id === b).state = "withdrawn"; return ok(); }
+      // As astern: asking under an open key gives back the open question.
+      if (a === "ask") {
+        if (args.includes("keep")) {
+          if (w.askRefused) return no("daemon unreachable", 5);
+          const options = args.filter((x) => x.startsWith("--option=")).map((x) => x.slice(9));
+          const open = w.decisions.find((d) => d.key === "keep" && d.state === "open");
+          if (open) return ok({ id: open.id, differs: String(open.options) !== String(options) });
+          w.decisions.push({ id: `d-k${w.decisions.length}`, task: b, key: "keep", state: "open", options });
+        }
+        w.asks.push(args.slice(1));
+        return ok({ id: "d-9", differs: w.differs });
+      }
       return ok([]);
     }
     if (cmd === "zsh") return ok(Object.entries(w.store["hub.bin"]).map((b) => b.join("=")).join("\n"));
@@ -477,3 +497,76 @@ test("routine: its run is not the board's, even under one of its names", async (
   assert.equal(w.store["hub.running"], 0);
   assert.equal(hub.followups()[0].state, "starting");
 });
+
+const keeps = (w) => w.decisions.filter((d) => d.key === "keep");
+const open = (w) => keeps(w).filter((d) => d.state === "open");
+const texts = (n) => Array.from({ length: n }, (_, i) => ({ text: `lesson ${i + 1}` }));
+
+test("done: the recorded lessons are asked at once, the newest 20, with no run", async () => {
+  // Given
+  const w = world();
+  w.lessons = [...texts(22), { text: "-b 'q' $(rm x)" }];
+  seed(w);
+  // When
+  await hub.closeTask(shown(w));
+  // Then
+  assert.deepEqual([w.runs, hub.followups(), open(w).length], [[], [], 1]);
+  assert.deepEqual(open(w)[0].options, w.lessons.slice(-20).map((l) => l.text));
+  assert.ok(w.asks[0].includes("--multi") && w.asks[0].includes("--option=-b 'q' $(rm x)"));
+  assert.equal(w.asks.length, 2, "and the ticket");
+});
+
+test("done: with no lesson, or an astern with no `lessons`, the close run of before", async () => {
+  for (const exit of [0, 2]) {
+    // Given
+    const w = world();
+    w.lessonsExit = exit;
+    seed(w);
+    // When
+    await hub.closeTask(shown(w));
+    await hub.settleAsks();
+    // Then
+    assert.deepEqual([names(w), keeps(w), hub.followups().filter((f) => f.pending)], [["hub.run=close"], [], []], `exit ${exit}`);
+  }
+});
+
+test("done: lessons not read, or not asked, is said, kept and tried again", async () => {
+  for (const [why, fail, mend] of [
+    ["read", (w) => (w.lessonsExit = 5), (w) => (w.lessonsExit = 0)],
+    ["ask", (w) => (w.askRefused = true), (w) => (w.askRefused = false)],
+  ]) {
+    // Given
+    const w = world();
+    w.task.id = "t-1";
+    w.lessons = [{ text: why }];
+    fail(w);
+    seed(w);
+    await hub.closeTask(shown(w));
+    await hub.pollFollowups();
+    const before = [w.runs.length, open(w).length, hub.followups().map((f) => [f.name, f.state, f.pending])];
+    mend(w);
+    // When
+    await hub.settleAsks();
+    // Then
+    assert.deepEqual(before, [0, 0, [["close", "starting", true]]], why);
+    assert.equal(w.notes.filter((n) => /lessons not asked yet/.test(n)).length, 1, why);
+    assert.deepEqual([open(w)[0].options, hub.followups()], [[why], []]);
+  }
+});
+
+test("done: two copies settling the same close leave one question, or one run", async () => {
+  for (const lessons of [[{ text: "a" }], []]) {
+    // Given
+    const w = world();
+    w.task.status = "concluded";
+    w.lessons = lessons;
+    seed(w);
+    w.store["hub.followups"] = [{ task: "t-1", name: "close", why: "closed from the board", at: 1, state: "starting", pending: true, prs: [] }];
+    const other = await import("./data.js?copy");
+    // When
+    await Promise.all([hub.settleAsks(), other.settleAsks()]);
+    // Then
+    assert.deepEqual([open(w).length, w.runs.length], lessons.length ? [1, 0] : [0, 1]);
+  }
+});
+

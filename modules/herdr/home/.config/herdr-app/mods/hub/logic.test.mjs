@@ -699,6 +699,17 @@ test("activity: a typed answer is shown; a routine's run never hides the board's
   assert.deepEqual(rows.map((r) => [r.times, r.failed]), [[2, false], [1, true]]);
 });
 
+test("lessons' question: the newest 20, proposals and the typed one kept", async () => {
+  const { keepOptions } = await import("./logic.js");
+  const l = (n) => Array.from({ length: n }, (_, i) => ({ text: `l${i + 1}` }));
+  const range = (a, b) => l(b).slice(a - 1).map((x) => x.text);
+  assert.deepEqual(keepOptions(l(3)), range(1, 3));
+  assert.deepEqual(keepOptions(l(23)), range(4, 23));
+  // The close run's proposals stay; an older lesson typed again is still in.
+  assert.deepEqual(keepOptions(l(1), ["p", "q"], "l1"), ["p", "q", "l1"]);
+  assert.deepEqual(keepOptions(l(23), range(4, 23), "l1"), [...range(5, 23), "l1"]);
+});
+
 test("activity: a recorded lesson, and its removal", async () => {
   const { activity } = await import("./logic.js");
   const e = (seq, kind, data) => ({ seq, at: seq, kind, data });

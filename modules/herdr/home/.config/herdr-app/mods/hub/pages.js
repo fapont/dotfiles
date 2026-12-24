@@ -9,6 +9,8 @@ import { chip, button, link, tint, GLYPH, heading } from "./ui.js";
 
 const STATUS = { captured: ["Captured", "muted"], ready: ["Ready", "accent"], in_progress: ["In progress", "working"],
   review: ["Review", "done"], merged: ["Merged", "done"], on_hold: ["On hold", "dim"], done: ["Done", "dim"] };
+// A lessons' question is asked again with each typed one: its row, ticks and draft follow the task, not the question.
+const rowId = (d) => (d.key === "keep" ? `keep-${d.task}` : d.id);
 const jiraUrl = (key) => `https://doctolib.atlassian.net/browse/${key}`;
 
 export const pages = {
@@ -166,7 +168,9 @@ export const pages = {
     // A question's options: buttons, or lines to tick then send. Their words are only shown or sent back.
     const choices = (decision, id) => {
       const send = (answers) => (decision.key === "repo" ? answerRepo(decision, answers[0]) : answerDecision(decision, answers));
-      const picked = (this.picks[decision.id] ??= new Set());
+      const picked = (this.picks[rowId(decision)] ??= new Set());
+      const ticked = () => decision.options.filter((o) => picked.has(o));
+      const left = decision.key === "keep" ? (data()?.lessons?.[decision.task] ?? 0) - decision.options.length : 0;
       const drop = decision.key === "repo" ? null : button(`qw-${id}`, "Dismiss", () => withdrawDecision(decision));
       if (!decision.multi) return h_flex().flex_wrap().gap(6).px(36).pb(8)
         .children(decision.options.map((o, i) => button(`qa-${id}-${i}`, o, () => send([o]))))
@@ -176,8 +180,9 @@ export const pages = {
           .on_click((_e, cx) => { cx.stop_propagation(); if (!picked.delete(o)) picked.add(o); cx.notify(); })
           .child(div().flex_none().child(picked.has(o) ? "☑" : "☐"))
           .child(div().flex_1().min_w(0).child(o))))
+        .when(left > 0, (el) => el.child(div().text_size(11).text_color(t.dim).child(`${left} more lesson${left > 1 ? "s" : ""} left out`)))
         .child(h_flex().gap(6).pt(2)
-          .child(button(`qk-${id}`, `Send ${picked.size}`, () => picked.size && send(decision.options.filter((o) => picked.has(o))), { primary: true }))
+          .child(button(`qk-${id}`, `Send ${ticked().length}`, () => ticked().length && send(ticked()), { primary: true }))
           .child(drop ?? div()));
     };
     // A run that failed: its last line, to run again. The lessons it was to store stay here, selectable.
@@ -201,7 +206,7 @@ export const pages = {
     const taskRow = (x) => {
       const [glyph, , color] = KIND[x.kind];
       const { task, decision } = x;
-      const id = decision?.id ?? task.id;
+      const id = decision ? rowId(decision) : task.id;
       const unfolded = this.qOpen === id;
       const head = h_flex().id(`q-${id}`).gap(10).items_center().px(12).py(8).cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => {
