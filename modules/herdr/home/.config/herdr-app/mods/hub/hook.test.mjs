@@ -71,6 +71,21 @@ test("Stop hook: an astern that hangs or has no report neither holds nor fails t
   assert.deepEqual([hung.status, old.status, old.out], [0, 0, ""]);
 });
 
+test("start hook: the session is named on its terminal, silently, and only in the app", () => {
+  const dir = fs.mkdtempSync(`${tmpdir()}/hub-start-test-`);
+  try {
+    fs.writeFileSync(`${dir}/hc`, `#!/bin/sh\necho "$*" | tee -a "${dir}/hc.log"; exit 1\n`, { mode: 0o755 });
+    for (const env of [{ HC_TERMINAL_ID: "t5" }, { HERDR_ENV: "1" }, {}]) {
+      const r = spawnSync("sh", [script, "start"], { input: JSON.stringify({ session_id: "s-1" }), encoding: "utf8",
+        env: { HOME: dir, PATH: `${dir}:${process.env.PATH}`, ...env } });
+      assert.deepEqual([r.status, r.stdout + r.stderr], [0, ""]);
+    }
+    assert.equal(fs.readFileSync(`${dir}/hc.log`, "utf8"), "label t5 claude.session=s-1\n");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("Stop hook: a board session is named by its kind and the click peeks; a space's agent is focused", () => {
   const peek = `do terminal.peek '{"terminal":"t5"}'`;
   assert.deepEqual(hook({ "hub.session": "triage" }), ["Triage", peek]);

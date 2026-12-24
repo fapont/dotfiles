@@ -2,8 +2,8 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
 import { theme, run, notify, shared, terminals, readTextFile } from "herdr";
-import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, swapDraft, turnOf, QUEUE_KINDS } from "./logic.js";
-import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, hasBrief, answerRepo,
+import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, swapDraft, turnOf, QUEUE_KINDS, taskOfPr, WAKE_WHY } from "./logic.js";
+import { data, agentOf, taskOfSpace, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, hasBrief, answerRepo,
   answerDecision, withdrawDecision, learnLesson, closeTask, closeWarning, runAgain, forget, startTask, dropTask, isStarting,
   boardSessions, openSession, endSession } from "./data.js";
 import { chip, button, link, tint, GLYPH, heading } from "./ui.js";
@@ -98,7 +98,8 @@ export const pages = {
       notify({ title: r.code ? `Merge failed: ${pr.repo}#${pr.number}` : `Merged ${pr.repo}#${pr.number}`, body: (r.code ? r.stderr : r.stdout).trim().slice(0, 200), level: r.code ? "error" : "success" });
       run("hub.refresh");
     }, { danger: armed, primary: !armed });
-    return action && agent ? button(`act-${pr.url}`, action, () => say(agent.address, prActions([pr]).find(([l]) => l === action)?.[1] ?? action)) : null;
+    return action && agent ? button(`act-${pr.url}`, action, () => say(agent.address, prActions([pr]).find(([l]) => l === action)?.[1] ?? action,
+      { task: (taskOfSpace(agent.space) ?? taskOfPr(data(), pr))?.id, why: WAKE_WHY[action] })) : null;
   },
 
   // Ends a board session, two clicks.

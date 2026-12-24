@@ -81,7 +81,7 @@ export const review = {
   submitReview(cx) {
     const a = this.agent;
     if (!a || !this.comments.length) return;
-    say(a.address, reviewMessage(SCOPES.find(([s]) => s === this.scope)[1].toLowerCase(), this.comments));
+    say(a.address, reviewMessage(SCOPES.find(([s]) => s === this.scope)[1].toLowerCase(), this.comments), { task: taskOfSpace(a.space)?.id, why: "review" });
     notify({ title: "Review sent", body: `${this.comments.length} comment(s) to ${a.space_name}`, level: "success" });
     this.comments = [];
     cx.notify();

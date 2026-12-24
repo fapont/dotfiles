@@ -472,6 +472,81 @@ test("answer: the board's own questions, mine and a dismissed one wake nobody", 
   assert.deepEqual(w.sent, []);
 });
 
+// The `astern record` calls and what is typed, in order.
+function recording(w, code = () => Promise.resolve(ok())) {
+  const log = [];
+  const exec = w.exec;
+  w.exec = (cmd, args, o) => {
+    if (cmd === "zsh" && args[0] === "-fc") return log.push(["record", args[4], JSON.parse(args[5])]), code();
+    if (cmd === "hc" && args[0] === "send") log.push(["send", args[2], Date.now()]);
+    return exec(cmd, args, o);
+  };
+  return log;
+}
+
+test("wake: an answer is recorded on its task as a wake, dated before it is typed", async () => {
+  // Given
+  const w = asked();
+  const log = recording(w);
+  // When
+  await hub.answerDecision(question(), ["a"]);
+  // Then
+  const [record, send] = ["record", "send"].map((kind) => log.find((x) => x[0] === kind));
+  const { at, ...fact } = record[2];
+  assert.deepEqual([record[1], fact], ["t-1", { fact: "wake", session: SID, by: "board", why: "answer d-1" }]);
+  assert.ok(at <= send[2]);
+});
+
+test("wake: a record that fails or never ends does not hold the message, nor is one made without a task", async () => {
+  const w = asked();
+  let failing = () => new Promise(() => {});
+  const log = recording(w, () => failing());
+  await hub.say("t1", "one", { task: "t-1", why: "CI red" });
+  failing = () => Promise.reject(new Error("boom"));
+  await hub.say("t1", "two", { task: "t-1", why: "CI red" });
+  await hub.say("t1", "mine");
+  await hub.say("t1", "no task", { why: "CI red" });
+  assert.deepEqual([log.filter((x) => x[0] === "send").length, log.filter((x) => x[0] === "record").length, w.notes], [4, 2, []]);
+});
+
+test("record: an astern without it is asked once, and nothing is said", async () => {
+  const w = asked();
+  w.store["hub.bin"] = { astern: "/old/astern" };
+  const log = recording(w, () => Promise.resolve(no("unrecognized subcommand 'record'", 2)));
+  const other = await import("./data.js?old");
+  for (const text of ["one", "two"]) {
+    await other.say("t1", text, { task: "t-1", why: "CI red" });
+    await new Promise((r) => setImmediate(r));
+  }
+  assert.deepEqual([log.map((x) => x[0]).filter((x) => x === "record").length, log.filter((x) => x[0] === "send").length, w.notes], [1, 2, []]);
+});
+
+test("steps: a task's changed PR is asked and recorded once, again only when it changes, and not with an old astern", async () => {
+  // Given: t-1's PR, and one of no task
+  const w = asked();
+  w.store["hub.bin"] = { astern: "/new/astern" };
+  const log = recording(w);
+  const exec = w.exec;
+  let queries = 0;
+  w.exec = (cmd, args, o) => (cmd === "gh" ? (queries++, Promise.resolve(ok({ data: { resource: { createdAt: "2026-12-01T10:00:00Z",
+    timelineItems: { nodes: [] }, commits: { nodes: [] } } } }))) : exec(cmd, args, o));
+  const pr = { url: LINK, title: "y", branch: "z", updated: 1 };
+  const d = { gh: true, astern: true, tasks: [{ id: "t-1", prLinks: [LINK], updated_at: 1 }], done: [], mine: [pr], merged: [{ ...pr, url: "other" }] };
+  // When / Then
+  await hub.recordSteps(d);
+  await hub.recordSteps(d);
+  assert.deepEqual([queries, log], [1, [["record", "t-1", [{ fact: "pull_request", url: LINK, step: "opened", at: Date.parse("2026-12-01T10:00:00Z") }]]]]);
+  await hub.recordSteps({ ...d, mine: [{ ...pr, ci: "FAILURE" }] });
+  assert.equal(queries, 2);
+  // An astern without `record`: one try, then GitHub is not even asked.
+  w.store["hub.bin"] = { astern: "/old2/astern" };
+  const exec2 = w.exec;
+  w.exec = (cmd, args, o) => (cmd === "zsh" && args[0] === "-fc" ? Promise.resolve(no("unrecognized subcommand", 2)) : exec2(cmd, args, o));
+  const old = await import("./data.js?steps");
+  for (const updated of [2, 3]) await old.recordSteps({ ...d, mine: [{ ...pr, updated }] });
+  assert.deepEqual([queries, w.notes], [3, []]);
+});
+
 test("done button: an open linked PR is said", async () => {
   // Given
   const w = world();

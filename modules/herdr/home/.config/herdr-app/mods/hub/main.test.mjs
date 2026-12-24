@@ -51,3 +51,24 @@ test("routines: a pull request's event carries its task to the run", async () =>
   // Then
   assert.ok(runs[0].includes("t-7"), String(runs[0]));
 });
+
+test("wake: a PR that broke is told to its agent as the board's, with why", async () => {
+  // Given: t-8's agent, on a PR whose CI just turned red
+  const calls = [];
+  const agent = { address: "a1", space: "sp8", app: "claude-code", space_name: "t-8" };
+  const d = { tasks: [{ id: "t-8", herdr: "sp8", branch: "feat/y", updated_at: 1 }], done: [] };
+  const store = { "hub.data": d, "hub.bin": {} };
+  globalThis.herdrWorld = { home: () => "/home/u", shared: (k) => store[k], setShared: (k, v) => (store[k] = v), agents: () => [agent],
+    panes: () => [], terminals: () => [], notify: () => {},
+    exec: async (cmd, args) => (calls.push([cmd, ...args]), { code: 0, stdout: "", stderr: "" }) };
+  const pr = { url: "u", repo: "r", number: 1, branch: "feat/y", title: "y", ci: "FAILURE" };
+  globalThis.localStorage = { getItem: () => JSON.stringify({ u: { ci: "SUCCESS" } }), setItem: () => {} };
+  const { default: Hub } = await import("./main.js");
+  // When
+  new Hub().wake({ ...d, mine: [pr] });
+  await new Promise((r) => setImmediate(r));
+  // Then
+  const record = calls.find((c) => c[0] === "zsh" && c[1] === "-fc");
+  const { at: _, ...fact } = JSON.parse(record.at(-1));
+  assert.deepEqual([record.at(-2), fact], ["t-8", { fact: "wake", session: null, by: "board", why: "CI red" }]);
+});

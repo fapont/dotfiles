@@ -73,6 +73,10 @@ export function prActions(prs) {
   ].filter(([, l]) => l).map(([label, l, text]) => [label, text.replace("{}", l)]);
 }
 
+// Why the board woke an agent, by the action it asks for (astern's wake).
+export const WAKE_WHY = { "Fix CI": "CI red", "Resolve conflicts": "conflicts", "Address review": "changes requested",
+  "Address comments": "review comments", "Mark ready": "CI green" };
+
 // How an agent's turn ended, from the label the Stop hook sets (hub.ask): "ask" (a question), "stuck" (⛔), or null.
 export const turnOf = (label) => (label?.startsWith("⛔") ? "stuck" : label?.startsWith("❓") ? "ask" : null);
 
@@ -262,6 +266,40 @@ export function nextRun(when, from) {
     if (c.getTime() > from && w.days.includes(c.getDay())) return c.getTime();
   }
   return null;
+}
+
+// ---- A pull request's steps, recorded on its task with GitHub's own dates ----
+export const PR_STEPS = `query($url: URI!) { resource(url: $url) { ... on PullRequest { createdAt
+  timelineItems(last: 100, itemTypes: [READY_FOR_REVIEW_EVENT, PULL_REQUEST_REVIEW, MERGED_EVENT, CLOSED_EVENT]) { nodes { __typename
+    ... on ReadyForReviewEvent { createdAt } ... on PullRequestReview { state submittedAt } ... on MergedEvent { createdAt } ... on ClosedEvent { createdAt } } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+    ... on CheckRun { conclusion completedAt } ... on StatusContext { state createdAt } } } } } } } } } }`;
+const RED = ["FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE"];
+const REVIEW_STEP = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested" };
+
+// astern's `pull_request` facts from PR_STEPS' answer. ci_failed: when the head commit's first check failed.
+export function prSteps(url, pr) {
+  const events = pr.timelineItems.nodes;
+  // A merge closes the PR too, at the same second or the next, and a merged PR cannot be reopened.
+  const merged = events.find((e) => e.__typename === "MergedEvent")?.createdAt;
+  const red = (pr.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [])
+    .filter((c) => RED.includes(c.conclusion ?? c.state)).map((c) => c.completedAt ?? c.createdAt).sort()[0];
+  const step = (name, at) => (name && at ? [{ fact: "pull_request", url, step: name, at: Date.parse(at) }] : []);
+  return [...step("opened", pr.createdAt), ...step("ci_failed", red), ...events.flatMap((e) =>
+    e.__typename === "ReadyForReviewEvent" ? step("ready", e.createdAt)
+    : e.__typename === "PullRequestReview" ? step(REVIEW_STEP[e.state], e.submittedAt)
+    : e.__typename === "MergedEvent" ? step("merged", e.createdAt)
+    : merged && e.createdAt >= merged ? [] : step("closed", e.createdAt))];
+}
+
+// The tasks' PRs that changed since their steps were recorded: [{ url, task, key }]. `recorded`: { url: key }.
+// A check that fails does not touch a PR's updatedAt, so its CI state is part of the key.
+export function stepsDue(d, recorded) {
+  return [...d.mine, ...d.merged, ...(d.unmerged ?? [])].flatMap((pr) => {
+    const task = taskOfPr(d, pr)?.id;
+    const key = `${task} ${pr.updated} ${pr.ci ?? ""}`;
+    return task && recorded[pr.url] !== key ? [{ url: pr.url, task, key }] : [];
+  });
 }
 
 // What changed on GitHub between two fetches, as routine events: [{ event, pr }]. `prev` and `next` hold

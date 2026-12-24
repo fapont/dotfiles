@@ -1,7 +1,7 @@
 // node --test mods/hub/logic.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromAstern, costText, isTaskPr, columnOf, prActions, breaks, taskOfUrl, prState, parseOptions, parseDiff, reviewMessage, latestDone } from "./logic.js";
+import { fromAstern, costText, isTaskPr, columnOf, prActions, breaks, taskOfUrl, prState, parseOptions, parseDiff, reviewMessage, latestDone, prSteps } from "./logic.js";
 
 const pr = (o) => ({ number: 1, title: "chore: x", url: "u1", repo: "s", branch: "", ...o });
 
@@ -841,4 +841,24 @@ test("drop: its question says what a yes does, and counts only for a dropped tas
   assert.ok(isCloseQuestion(d, "AB-1", "dropped"));
   assert.ok(!isCloseQuestion(d, "AB-1", "concluded"));
   assert.ok(!isCloseQuestion({ ...d, question: closeQuestion("AB-1") }, "AB-1", "dropped"));
+});
+
+test("pr steps: GitHub's dates; a merge's close is no step, a plain close is; red from the first failed check", () => {
+  const at = (h) => `2026-12-01T${h}:00:00Z`;
+  const answer = (events, checks) => ({ createdAt: at(10), timelineItems: { nodes: events },
+    commits: { nodes: [{ commit: { statusCheckRollup: checks && { contexts: { nodes: checks } } } }] } });
+  const steps = (...a) => prSteps("u", answer(...a)).map((f) => [f.step, new Date(f.at).getUTCHours()]);
+  assert.deepEqual(steps([
+    { __typename: "ReadyForReviewEvent", createdAt: at(11) },
+    { __typename: "PullRequestReview", state: "COMMENTED", submittedAt: at(12) },
+    { __typename: "PullRequestReview", state: "CHANGES_REQUESTED", submittedAt: at(13) },
+    { __typename: "PullRequestReview", state: "APPROVED", submittedAt: at(14) },
+    { __typename: "MergedEvent", createdAt: at(15) },
+    { __typename: "ClosedEvent", createdAt: at(15) },
+  ], [{ conclusion: "SUCCESS", completedAt: at(11) }, { conclusion: "FAILURE", completedAt: at(14) }, { state: "ERROR", createdAt: at(12) }]),
+  [["opened", 10], ["ci_failed", 12], ["ready", 11], ["changes_requested", 13], ["approved", 14], ["merged", 15]]);
+  assert.deepEqual(steps([{ __typename: "ClosedEvent", createdAt: at(16) }], null), [["opened", 10], ["closed", 16]]);
+  // Closed, reopened, then merged, GitHub dating the merge's close one second later.
+  assert.deepEqual(steps([{ __typename: "ClosedEvent", createdAt: at(12) }, { __typename: "MergedEvent", createdAt: at(15) },
+    { __typename: "ClosedEvent", createdAt: at(15).replace("00Z", "01Z") }], null), [["opened", 10], ["closed", 12], ["merged", 15]]);
 });

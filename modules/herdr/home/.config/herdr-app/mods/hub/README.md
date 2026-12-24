@@ -46,7 +46,7 @@ A task's session asks with `astern ask` when it needs a decision (astern tells i
 waits in the Queue, and my answer, given on the board, is typed in the agent's terminal as one line: `Answer to <id>,
 already recorded on the task (<question>): <answer>`.
 
-- To the terminal of the session that asked (its `claude.session` label), else to the task's agent.
+- To the terminal of the session that asked (its `claude.session` label, set when the session starts), else to the task's agent.
 - Never at a permission prompt, which the line would answer: kept, and sent once the agent is not blocked (checked every 5 s).
 - No live agent: a toast says the answer is kept on the task. Dismiss sends nothing, nor does `astern answer` in a terminal.
 - The board's own questions (`repo`, `keep`, `close-ticket`) wake nobody.
@@ -56,6 +56,22 @@ already recorded on the task (<question>): <answer>`.
 A turn that ends on a handoff (a **Done** and a **Proof** label) is recorded on the task by the Stop hook (`astern
 report`), in Herdr or not. The report, and the instruction to ask, need astern 0.0.9: an older one works as before.
 Sessions may run `astern ask`, `withdraw` and `decisions` without asking.
+
+## What the board records
+
+With astern 0.0.10 (`astern record`), the board hands astern the facts it sees; an older one records nothing and says
+nothing. Figures and names only: no message, comment, title or check name.
+
+- **Wakes**: each time the board types its own words to a task's agent, so that the turn does not read as mine. Recorded
+  as the message is typed, with why: `CI red`, `CI green`, `changes requested`, `review comments`, `conflicts`,
+  `answer d-012`, or `review` (my diff comments). That covers PR watch, a PR card's button, an answer, and the right
+  panel's review comments and diff review. A sidebar reply and `/hub …` commands are mine: no wake. A record that fails
+  is dropped, and never holds the message.
+- **Pull request steps** of the PRs of open and recently done tasks, with GitHub's own dates, so what happened while
+  the board was closed is recorded too: `opened`, `ready` (only for a PR opened as a draft), `changes_requested`,
+  `approved`, `merged`, `closed` (without merging), `ci_failed` (when the first check of the head commit failed). Asked
+  of GitHub at a refresh, 5 PRs at most, only for one whose `updatedAt` or CI state changed since it was recorded
+  (shared state `hub.recorded`). astern keeps the same step and date once.
 
 ## Tasks page
 

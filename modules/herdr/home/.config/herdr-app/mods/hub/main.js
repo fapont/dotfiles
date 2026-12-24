@@ -10,8 +10,8 @@
 //            PRs' review comments sent back to its agent, its PRs and their CI checks
 import { View } from "gpui-kit";
 import { agents, focused, setShared, shared, setBadge, notify, props, checking, window, nextCommand, layout, run, hc as hcRun } from "herdr";
-import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor, keepTasks, pollEvery, taskOfPr } from "./logic.js";
-import { fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, openSession, cleanSessions, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, settleDecisions, settleAsks, settleAnswers, pollFollowups, sh, KEEP_RUNS } from "./data.js";
+import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor, keepTasks, pollEvery, taskOfPr, WAKE_WHY } from "./logic.js";
+import { fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, openSession, cleanSessions, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, settleDecisions, settleAsks, settleAnswers, pollFollowups, sh, KEEP_RUNS, recordSteps } from "./data.js";
 import { CI, REVIEW } from "./ui.js";
 import { side, centerPage, counts, find } from "./side.js";
 import { pages } from "./pages.js";
@@ -68,6 +68,7 @@ class Hub extends View {
       await settleDecisions();
       await settleAsks();
       await cleanSessions();
+      await recordSteps(d);
     });
   }
 
@@ -183,7 +184,8 @@ class Hub extends View {
       const text = kind && prActions([pr]).find(([label]) => label === kind)?.[1];
       const a = text && agentForPr(pr, d);
       if (!a) continue;
-      say(a.address, text);
+      const task = d.tasks.find((t) => t.herdr && t.herdr === a.space) ?? taskOfPr(d, pr);
+      say(a.address, text, { task: task?.id, why: WAKE_WHY[kind] });
       notify({ title: `${pr.repo}#${pr.number}: ${kind}`, body: `${a.space_name}'s agent is on it`, level: "warning", action: { name: "agent.focus", args: { terminal: a.address } } });
     }
     try { localStorage.setItem("hub.prs", JSON.stringify(Object.fromEntries(d.mine.map((pr) => [pr.url, { ci: pr.ci, review: pr.review, threads: pr.threads }])))); } catch {}

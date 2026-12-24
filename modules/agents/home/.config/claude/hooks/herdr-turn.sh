@@ -5,6 +5,8 @@
 #            else "✓ finished" (no notification: it waits in the hub's Queue). In the app, all it said goes
 #            to ~/.hub/handoffs/<terminal>.md, which the Queue shows.
 #   blocked  a permission prompt or question dialog is up
+#   start    the session starts, resumes or is cleared: names it on its terminal, for the board to know it before
+#            its first turn ends. Prints nothing: the session would read it.
 # In a task's session (`astern exec`), in Herdr or not, `stop` also records a turn's final report on the task.
 # Two hosts: the Herdr app (herdr-core terminal, $HC_TERMINAL_ID) and the herdr TUI ($HERDR_ENV).
 # ponytail: TUI branch kept while sessions still run there; drop it once everything is in the app.
@@ -14,6 +16,10 @@ elif [ "$1" = stop ] && [ -n "$ASTERN_TASK" ]; then host=  # outside Herdr: the 
 else exit 0
 fi
 input=$(cat)
+if [ "$1" = start ]; then
+  [ "$host" != app ] || hc label "$HC_TERMINAL_ID" "claude.session=$(printf '%s' "$input" | jq -r .session_id)" >/dev/null 2>&1
+  exit 0
+fi
 pane=$HERDR_PANE_ID term=$HC_TERMINAL_ID
 
 if [ "$1" = blocked ]; then
