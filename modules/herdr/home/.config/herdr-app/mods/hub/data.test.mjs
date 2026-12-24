@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 
-const NAMES = ["agents", "terminals", "spaces", "panes", "exec", "home", "run", "shared", "setShared", "notify", "readTextFile", "writeTextFile"];
+const NAMES = ["agents", "terminals", "spaces", "panes", "exec", "home", "run", "shared", "setShared", "notify", "readTextFile", "writeTextFile", "focused"];
 const STUB = NAMES.map((n) => `export const ${n} = (...a) => globalThis.herdrWorld.${n}(...a);`).join("\n");
 registerHooks({
   resolve: (s, context, next) => (s === "herdr" ? { url: "stub:herdr", shortCircuit: true } : next(s, context)),
@@ -780,7 +780,7 @@ test("start and drop: an astern too old sends the hub session, as Done does", as
     // Given
     const w = ready();
     w.store["hub.data"].old = true;
-    w.agents = () => [{ address: "h", space_name: "hub", app: "claude-code" }];
+    w.terminals = () => [{ address: "h", labels: { "hub.session": "hub" } }];
     const sent = [];
     const exec = w.exec;
     w.exec = (cmd, args) => (cmd === "hc" && args[0] === "send" ? (sent.push(args[2]), Promise.resolve(ok())) : exec(cmd, args));

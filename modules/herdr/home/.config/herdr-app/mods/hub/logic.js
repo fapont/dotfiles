@@ -76,6 +76,27 @@ export function prActions(prs) {
 // How an agent's turn ended, from the label the Stop hook sets (hub.ask): "ask" (a question), "stuck" (⛔), or null.
 export const turnOf = (label) => (label?.startsWith("⛔") ? "stuck" : label?.startsWith("❓") ? "ask" : null);
 
+// ---- Board sessions: herdr-core terminals with no space, told by their `hub.session` label (triage, spec, hub) ----
+export const sessionName = (labels) => labels["hub.session"] === "spec" ? `Spec ${labels["hub.task"]}`
+  : labels["hub.session"] === "triage" ? "Triage" : "Hub";
+
+// One of them in the shape queueOf() and the counters read an agent; null for any other terminal, or a finished one.
+// Not confirmed in the app's terminals(), so read here only: state, report.state, status_ms, created_ms. `status`:
+// "unknown" when the app says nothing of it. A finished turn is "done" until dismissed, then "idle".
+export function sessionAgent(t, dismissed = {}) {
+  const labels = t.labels ?? {};
+  if (!labels["hub.session"] || t.state === "finished") return null;
+  const report = t.report ?? t.status;
+  const handoff = labels["hub.handoff"];
+  let status = report?.state === "working" ? "working" : report?.state === "blocked" || report?.state === "error" ? "blocked"
+    : handoff || report?.state === "done" ? "done" : report?.state ? "idle" : "unknown";
+  const seq = [handoff, status, t.status_ms, report?.msg].join(":");
+  if (status === "done" && dismissed[t.address] === seq) status = "idle";
+  const name = sessionName(labels);
+  return { address: t.address, session: labels["hub.session"], task: labels["hub.task"] ?? "", status, seq,
+    since: t.status_ms ?? (handoff ? handoff * 1000 : t.created_ms ?? 0), title: name, space_name: name };
+}
+
 // What waits on me, most urgent first, oldest first within a kind: agents blocked on a permission, stuck, asking,
 // my PRs ready to merge, then agents that finished a turn I haven't looked at (Herdr's "done" turns "idle" once seen).
 // An agent dismissed at its current state (seq) stays out until its state changes.
@@ -531,14 +552,16 @@ print -r -- "HUB-TREE $p"`;
 export const treeArgs = (repo, branch) => ["-lic", TREE, "zsh", repo, branch];
 export const treeOf = (stdout) => stdout.match(/^HUB-TREE (\/.*)$/m)?.[1];
 
-// The argv of the task's space: the session under `astern exec`, so that its cost counts, the brief its last argument.
-// `command` is the start_claude setting, split on spaces and never read as shell text.
+// The argv of a session: the task's space, or a board session. With a task, under `astern exec`, so that its cost
+// counts (id "": no task). The first prompt is its last argument. `command` is the start_claude setting, split on spaces
+// and never read as shell text.
 const SESSION = `id=$1 a=(\${=2}) brief=$3
 (( $#a )) || a=(claude)
 [[ $brief == -* ]] && brief=$'\\n'$brief
 w=(); (( $+commands[fnox] )) && w=(fnox exec --)
-exec astern exec $id -- $w $a $brief`;
-export const sessionArgv = (id, command, brief) => (taskId(id) ? ["zsh", "-lic", SESSION, "zsh", id, command, brief] : null);
+e=(); [[ -n $id ]] && e=(astern exec $id --)
+exec $e $w $a $brief`;
+export const sessionArgv = (id, command, brief) => (id === "" || taskId(id) ? ["zsh", "-lic", SESSION, "zsh", id, command, brief] : null);
 
 export const startTicketPrompt = (key, tools) => `Move the Jira ticket ${key} to In Progress ("En cours"): cloudId doctolib.atlassian.net, transition id 31. No comment, nothing else. A ticket already in that status counts as moved.
 ${only(tools)}
