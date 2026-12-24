@@ -210,10 +210,18 @@ a proxy URL with its password if it has one, and astern's token in the logs expo
 
 For the task shown in the center, an icon rail switches between:
 
-- **Brief**: the task's brief, its hold note and its last **Report** (`astern show <id> --json`), and its **Activity**: runs, decisions and
-  moves (`astern log <id> --json`), newest first, the last 50 rows, runs of one name in a row as one. Read only for that
-  task while Activity is shown (each click, then every minute): `log` slows down with thousands of runs. A run with no
-  end shows as `not ended` (running or interrupted).
+- **Brief**: the task's brief, its hold note and its last **Report** (`astern show <id> --json`), and its **Activity**, from
+  `astern timeline <id> --json` (astern 0.0.11; an older one is said to be needed). Read only for that task while
+  Activity is shown (each click, then every minute): it slows down with thousands of runs.
+  - **Drawing**, on top: one line each for `Me`, `Agent`, `Routines` and `GitHub` over the same columns, scrolling
+    sideways. Turns are full bars, waits thin pale ones, runs bars of another color; questions, reports, moves and pull
+    request steps are glyphs, and `↯` is a wake by the board. A column's width grows with its duration, at most 120px:
+    one cut by that cap says how long it stands for (`14 h`). Every time with a point has a column of its own. The last
+    60 entries only; an open turn, wait or run goes up to now.
+  - **List**, below, newest first: runs of one name in a row as one, a turn with the wait after it as one (who started
+    it, how long, its cost or else its tokens, tool calls and errors), then decisions, moves, lessons, reports, wakes,
+    session ends and pull request steps, linked. A run's turns are its run. A run with no end shows as `running`
+    or `interrupted`.
 - **Review**: its PRs' unresolved review threads and reviews, sent back to its agent as one message.
 - **PRs**: its PRs, their CI checks (running, failed, passed), their place in the merge queue (`In merge queue · 2`, red when its queue checks fail), and the action they need (Fix CI, Resolve conflicts, Address review, Mark ready, Merge).
 - **Changes**: the agent's diff (local, branch or PR), commented line by line, then sent to the agent as one review.

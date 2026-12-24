@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { theme, focused, layout, run, setShared, shared, notify } from "herdr";
-import { ago, prState, commentsMessage, bulletsUnder, isTaskPr, checkSummary, jiraKeys, errorLine, activity } from "./logic.js";
+import { ago, prState, commentsMessage, bulletsUnder, isTaskPr, checkSummary, jiraKeys, errorLine, activity, timeline } from "./logic.js";
 import { data, agentOf, taskOfSpace, reviewComments, prChecks, say, prsOf, sh, open as openUrl } from "./data.js";
 import { find } from "./side.js";
 import { button, chip, link, tint, GLYPH, lines, mono } from "./ui.js";
@@ -20,7 +20,7 @@ export const panel = {
     this.threads = [];
     this.sent = new Set();
     if (this.view === "brief" || this.view === "prs") cx.timer.every(15_000, (cx) => this.loadBrief(cx, true));
-    // `astern log` slows down with thousands of runs: read only while it is what the panel shows.
+    // `astern timeline` slows down with thousands of runs: read only while it is what the panel shows.
     if (this.view === "brief") cx.timer.every(60_000, (cx) => {
       if (this.doc === "activity" && find(layout(), "panel-body")?.active === "brief") this.loadActivity(cx, true);
     });
@@ -54,7 +54,7 @@ export const panel = {
     });
   },
 
-  // The task's runs, decisions and moves (`astern log`), only once asked for.
+  // The task's life (`astern timeline`), only once asked for.
   loadActivity(cx, again) {
     const task = taskHere();
     if (!task || this.logReading || (!again && this.log?.id === task.id)) return;
@@ -62,11 +62,16 @@ export const panel = {
     const log = this.log;
     this.logReading = true;
     cx.spawn(async (cx) => {
-      const r = await sh("astern", ["log", log.id, "--json"]).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
+      const r = await sh("astern", ["timeline", log.id, "--json"]).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
       this.logReading = false;
       try {
-        if (r.code !== 0) throw new Error(errorLine(r));
-        log.rows = activity(JSON.parse(r.stdout));
+        // Exit 2, a usage error: an astern with no `timeline`.
+        if (r.code === 2) Object.assign(log, { entries: null, rows: null, old: true });
+        else {
+          if (r.code !== 0) throw new Error(errorLine(r));
+          const entries = JSON.parse(r.stdout);
+          Object.assign(log, { rows: activity(entries), entries, old: false });
+        }
         log.error = null;
       } catch (e) {
         log.error = `Could not read the activity: ${String(e.message ?? e).slice(0, 200)}`;
@@ -75,18 +80,44 @@ export const panel = {
     });
   },
 
+  // One line per actor over the same columns, scrolling sideways.
+  timelineDrawing() {
+    const t = theme();
+    const { earlier, columns, lines: actors } = timeline(this.log.entries, Date.now());
+    if (!columns.length) return [];
+    const color = { work: t.working, run: t.accent, wait: t.muted };
+    const tone = { failed: t.blocked, woken: t.accent };
+    const cell = (px) => div().w(px).h(16).flex_none().flex().items_center().justify_center();
+    const draw = (c, i) => cell(columns[i].px)
+      .when(Boolean(c.bar) && !c.glyph, (el) => el.child(div().w_full().h(c.bar === "wait" ? 3 : 12).bg(c.bar === "wait" ? tint(color.wait, "55") : color[c.bar])))
+      .when(Boolean(c.glyph), (el) => el.when(Boolean(c.bar), (e) => e.bg(tint(color[c.bar], "44"))).child(div().text_color(tone[c.tone] ?? t.foreground).child(c.glyph)));
+    const rows = [
+      h_flex().h(16).children(columns.map((c) => cell(c.px).text_size(9).text_color(t.dim).child(c.label))),
+      ...actors.map((line) => h_flex().h(16).children(line.cells.map(draw))),
+    ];
+    return [
+      ...(earlier ? [div().pb(2).text_size(11).text_color(t.dim).child(`${earlier} earlier entries are only in the list.`)] : []),
+      h_flex().flex_none().gap(8).pb(8).mb(6).border_b(1).border_color(t.border).text_size(11)
+        .child(v_flex().flex_none().w(52).text_color(t.muted).child(div().h(16)).children(actors.map((line) => div().h(16).child(line.name))))
+        // Room under the lines for the scrollbar.
+        .child(h_flex().id("tl-scroll").flex_1().min_w(0).h(92).items_start().overflow_x_scrollbar()
+          .child(v_flex().flex_none().children(rows))),
+    ];
+  },
+
   activityList() {
     const t = theme();
+    if (this.log?.old) return [div().text_color(t.dim).child("The activity needs astern 0.0.11.")];
     if (!this.log?.rows) return [div().text_color(this.log?.error ? t.blocked : t.dim).child(this.log?.error ?? "Loading…")];
-    const icon = { run: "↻", decision: "◇", move: "→", lesson: "✎" };
+    const icon = { turn: "▶", wait: "…", run: "↻", decision: "◇", move: "→", lesson: "✎", report: "≡", woken: "↯", pr: "⑂", end: "×" };
     // A refresh that failed keeps the rows, and says they may be old.
     const stale = this.log.error ? [div().pb(4).text_size(12).text_color(t.blocked).child(this.log.error)] : [];
-    return [...stale, ...this.log.rows.map((e) => h_flex().gap(8).items_start().py(4).text_size(12)
+    return [...stale, ...this.timelineDrawing(), ...this.log.rows.map((e) => h_flex().gap(8).items_start().py(4).text_size(12)
       .child(div().w(12).flex_none().text_color(e.failed ? t.blocked : t.dim).child(icon[e.type]))
       .child(v_flex().flex_1().min_w(0)
         .child(h_flex().gap(6).child(div().child(e.times > 1 ? `${e.title} ×${e.times}` : e.title))
           .when(Boolean(e.state), (el) => el.child(div().text_color(e.failed ? t.blocked : t.dim).child(e.state))))
-        .when(Boolean(e.detail), (el) => el.child(div().truncate().text_color(t.dim).child(e.detail))))
+        .when(Boolean(e.detail), (el) => el.child(e.url ? link(`act-${e.id}`, e.detail, e.url) : div().truncate().text_color(t.dim).child(e.detail))))
       .child(div().flex_none().text_color(t.dim).child(ago(Date.now() - e.at))))];
   },
 
