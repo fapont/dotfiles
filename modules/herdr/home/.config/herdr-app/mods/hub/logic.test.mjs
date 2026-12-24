@@ -698,3 +698,10 @@ test("activity: a typed answer is shown; a routine's run never hides the board's
   ]);
   assert.deepEqual(rows.map((r) => [r.times, r.failed]), [[2, false], [1, true]]);
 });
+
+test("activity: a recorded lesson, and its removal", async () => {
+  const { activity } = await import("./logic.js");
+  const e = (seq, kind, data) => ({ seq, at: seq, kind, data });
+  const rows = activity([e(1, "learned", { lesson: "l-001", text: "a\nb" }), e(2, "unlearned", { lesson: "l-001" })]);
+  assert.deepEqual(rows.map((r) => [r.type, r.title, r.detail]), [["lesson", "Lesson removed", "a b"], ["lesson", "a b", ""]]);
+});

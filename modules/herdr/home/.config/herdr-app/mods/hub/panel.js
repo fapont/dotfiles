@@ -78,7 +78,7 @@ export const panel = {
   activityList() {
     const t = theme();
     if (!this.log?.rows) return [div().text_color(this.log?.error ? t.blocked : t.dim).child(this.log?.error ?? "Loading…")];
-    const icon = { run: "↻", decision: "◇", move: "→" };
+    const icon = { run: "↻", decision: "◇", move: "→", lesson: "✎" };
     // A refresh that failed keeps the rows, and says they may be old.
     const stale = this.log.error ? [div().pb(4).text_size(12).text_color(t.blocked).child(this.log.error)] : [];
     return [...stale, ...this.log.rows.map((e) => h_flex().gap(8).items_start().py(4).text_size(12)

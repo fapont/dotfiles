@@ -344,6 +344,7 @@ export function activity(events, max = 50) {
   const list = Array.isArray(events) ? events : [];
   const ends = new Map(list.filter((e) => e.kind === "run_ended").map((e) => [e.data?.run, e.data]));
   const questions = new Map(list.filter((e) => e.kind === "asked").map((e) => [e.data?.decision, e.data?.question]));
+  const lessons = new Map(list.filter((e) => e.kind === "learned").map((e) => [e.data?.lesson, e.data?.text]));
   const rows = [];
   for (let i = list.length - 1; i >= 0; i--) {
     const { seq, at, kind, data = {} } = list[i];
@@ -363,6 +364,8 @@ export function activity(events, max = 50) {
       const answer = data.answer?.join(", ") ?? data.text;
       row = { type: "decision", title: kind === "asked" ? "Asked" : kind === "answered" ? `Answered: ${answer ?? ""}` : "Withdrawn",
         detail: data.question ?? questions.get(data.decision) };
+    } else if (kind === "learned" || kind === "unlearned") {
+      row = { type: "lesson", title: kind === "learned" ? data.text : "Lesson removed", detail: kind === "learned" ? "" : lessons.get(data.lesson) };
     } else if (["captured", "moved", "held", "resumed"].includes(kind)) {
       row = { type: "move", title: kind === "moved" ? `${data.from} → ${data.to}` : kind === "held" ? "On hold" : kind === "resumed" ? "Resumed" : "Captured",
         detail: kind === "captured" ? "" : data.reason };
