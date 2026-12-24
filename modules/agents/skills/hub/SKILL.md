@@ -97,14 +97,7 @@ Never transition Jira tickets or remove Slack saved items during triage; tell me
 
 ## `/hub start <id>`
 
-1. Need `status: ready` and a brief. No repo → ask (none is fine for a task with no code). A repo and no `branch` link → pick one as in triage. If the task has a `parent`, refresh the brief's `## Story context` block first (parent title/description from Jira, sibling tasks from `astern list --all --json` and their PRs from the PR search), replacing the old block. The brief ends with this `## When done` section: add it, or replace an older one (an imported brief still says to edit `tasks.yaml`), writing the task's id for `<id>`:
-   ```markdown
-   ## When done
-   Open PRs as drafts, and link each to this task: `astern update <id> --link pr:<PR URL>`.
-   Once the acceptance criteria are met, CI is green and you reviewed your own diff,
-   mark each PR ready for review (`gh pr ready <number>`): the hub board moves the task to Review by itself.
-   Never merge, and never mark a PR ready while CI fails or questions in this brief are still open: ask me.
-   ```
+1. Need `status: ready` and a brief. No repo → ask (none is fine for a task with no code). A repo and no `branch` link → pick one as in triage. If the task has a `parent`, refresh the brief's `## Story context` block first (parent title/description from Jira, sibling tasks from `astern list --all --json` and their PRs from the PR search), replacing the old block. The brief ends with the `## When done` section of `when-done.md` (this skill's folder; the board's Start reads it too): add it, or replace an older one (an imported brief still says to edit `tasks.yaml`), writing the task's id for `<id>`.
 2. Create the space with the session in it, in one command (`argv` is not run by a shell: `zsh -lic` loads `wt`, `astern` and `fnox`):
    ```bash
    c=$(cat <<'EOF'
@@ -153,7 +146,7 @@ Park a started task without losing where it was; do every step without asking, u
 ## `/hub resume <id>`
 
 1. Need a task on hold (`.on_hold` in `astern show <id> --json`). Show what it waits on; if the note says how to tell, check it (PR state, Slack thread) and say what you found, but resume anyway: I asked.
-2. If the brief's `## When done` section is not `/hub start`'s (an older one says to edit `tasks.yaml`, or links no PR), replace it. Then start it like `/hub start` step 2 (the command goes in the same quoted heredoc), with these differences: `folder` = the worktree from the note (gone → `/hub start`'s branch step without `--create`), no branch step, and `<claude>` is, after any `cd … &&`:
+2. If the brief's `## When done` section is not `when-done.md`'s (an older one says to edit `tasks.yaml`, or links no PR), replace it. Then start it like `/hub start` step 2 (the command goes in the same quoted heredoc), with these differences: `folder` = the worktree from the note (gone → `/hub start`'s branch step without `--create`), no branch step, and `<claude>` is, after any `cd … &&`:
    `p="$(astern show <id> --json | jq -r '.brief, (.on_hold.note // empty)')" && astern resume <id> && astern exec <id> -- fnox exec -- claude "$p"$'\n\n''This task was on hold: the note above says where it stopped. First check whether what it waited on has happened and tell me, then go on with the next steps.'`
    The command reads the note before it resumes: resuming removes it (if Claude then failed to start, `astern log <id>` still has it, in the `held` event).
 3. `astern update <id> --link session:herdr:<sp>`.
