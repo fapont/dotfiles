@@ -666,7 +666,7 @@ const entry = (at, kind, data = {}, actor = "person", ended_at) => ({ at, actor,
 
 test("activity: newest first, runs of one name in a row as one, one line each", async () => {
   const { activity } = await import("./logic.js");
-  const run = (at, why, exit_code, summary) => entry(at, "run", { name: "fix", why, exit_code, summary }, "routine", exit_code == null ? null : at);
+  const run = (at, why, exit_code, summary) => entry(at, "run", { name: "fix", why, exit_code, summary, state: exit_code == null ? "running" : "ended" }, "routine", exit_code == null ? null : at);
   const rows = activity([
     entry(1, "captured"), entry(2, "moved", { from: "captured", to: "ready" }), entry(3, "edited", { brief: "x" }),
     run(4, "ci-failed k#1", 0, "old"), run(6, "ci-passed k#1", 2, "no\u001b[2J\nway"),
@@ -674,7 +674,7 @@ test("activity: newest first, runs of one name in a row as one, one line each", 
     run(10, "by hand", null),
   ]);
   assert.deepEqual(rows.map((r) => [r.title, r.times, r.state, r.detail]), [
-    ["fix", 1, "not ended", "by hand"],
+    ["fix", 1, "running", "by hand"],
     ["Answered: a, b", undefined, undefined, "Keep?"], ["Asked", undefined, undefined, "Keep?"],
     ["fix", 2, "exit 2", "no [2J way"],
     ["captured → ready", undefined, undefined, ""], ["Captured", undefined, undefined, ""],
@@ -738,6 +738,9 @@ test("timeline: an open run goes up to now; a turn left without end before anoth
     entry(3 * MIN, "run", { name: "fix" }, "routine", null),
   ], 4 * MIN);
   assert.deepEqual(drawn(g), ["     ", "# #  ", "    =", "     "]);
+  // Interrupted: it stopped at a time nobody knows, not now.
+  const dead = timeline([entry(0, "run", { name: "fix", state: "interrupted" }, "routine", null)], 60 * MIN);
+  assert.equal(dead.columns.length, 1);
 });
 
 test("PRs match a task by a whole Jira key, in any case", () => {

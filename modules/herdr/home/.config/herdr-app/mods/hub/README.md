@@ -220,8 +220,8 @@ For the task shown in the center, an icon rail switches between:
     60 entries only; an open turn, wait or run goes up to now.
   - **List**, below, newest first: runs of one name in a row as one, a turn with the wait after it as one (who started
     it, how long, its cost or else its tokens, tool calls and errors), then decisions, moves, lessons, reports, wakes,
-    session ends and pull request steps, linked. A run's turns are its run. A run with no end shows as `not ended`
-    (running or interrupted).
+    session ends and pull request steps, linked. A run's turns are its run. A run with no end shows as `running`
+    or `interrupted`.
 - **Review**: its PRs' unresolved review threads and reviews, sent back to its agent as one message.
 - **PRs**: its PRs, their CI checks (running, failed, passed), their place in the merge queue (`In merge queue · 2`, red when its queue checks fail), and the action they need (Fix CI, Resolve conflicts, Address review, Mark ready, Merge).
 - **Changes**: the agent's diff (local, branch or PR), commented line by line, then sent to the agent as one review.

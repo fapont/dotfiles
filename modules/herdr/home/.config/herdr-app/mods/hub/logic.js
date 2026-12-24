@@ -423,7 +423,7 @@ function describe(e) {
     case "turn": return e.actor === "routine" ? null : { type: "turn", bar: "work", title: TURN_BY[d.started_by] ? `Turn by ${TURN_BY[d.started_by]}` : "Turn" };
     case "wait": return { type: "wait", bar: "wait", title: "Waiting" };
     case "run": return { type: "run", bar: "run", title: d.name, name: d.name, routine: isRoutineRun(d),
-      state: d.exit_code != null ? `exit ${d.exit_code}` : "not ended", failed: d.exit_code != null && d.exit_code !== 0, detail: d.summary ?? d.why };
+      state: d.exit_code != null ? `exit ${d.exit_code}` : d.state, failed: d.state === "interrupted" || (d.exit_code != null && d.exit_code !== 0), detail: d.summary ?? d.why };
     case "pull_request": {
       if (!PR_STEP[d.step]) return null;
       const [title, glyph] = PR_STEP[d.step];
@@ -446,15 +446,15 @@ function describe(e) {
   }
 }
 
-// The entries that are shown, each with what it is and where it ends. An open span goes up to now; a turn with no end
-// whose session went on or ended since is not open: its end is unknown, and it takes no time.
+// The entries that are shown, each with what it is and where it ends. An open span goes up to now; an interrupted run,
+// or a turn with no end whose session went on or ended since, is not open: its end is unknown, and it takes no time.
 function shownEntries(entries, now) {
   const list = Array.isArray(entries) ? entries : [];
   const past = (e) => list.some((o) => o.data?.session === e.data?.session && ((o.kind === "turn" && o.at > e.at) || (o.kind === "session_ended" && o.at >= e.at)));
   return list.flatMap((e) => {
     const what = describe(e);
     if (!what) return [];
-    const open = Boolean(what.bar) && e.ended_at == null && !(e.kind === "turn" && past(e));
+    const open = Boolean(what.bar) && e.ended_at == null && e.data?.state !== "interrupted" && !(e.kind === "turn" && past(e));
     return [{ ...e, what, open, end: e.ended_at ?? (open ? now : e.at) }];
   });
 }
