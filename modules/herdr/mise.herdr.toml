@@ -5,12 +5,12 @@ herdr = "latest"
 # GITHUB_TOKEN that can read fapont/astern (fnox exports one; `gh auth login` also does). A version bump
 # changes both checksums (the release's `.sha256` assets).
 [tools."github:fapont/astern"]
-version = "0.0.7"
+version = "0.0.9"
 
 # The release also holds other files: each pattern names one binary archive.
 [tools."github:fapont/astern".platforms]
-linux-x64 = { asset_pattern = "astern-v*-x86_64-unknown-linux-gnu.tar.gz", checksum = "sha256:66f83dfe368752f54abfa685d8430d5086ac2a837a7ef21b21294a34cda06bd6" }
-macos-arm64 = { asset_pattern = "astern-v*-aarch64-apple-darwin.tar.gz", checksum = "sha256:28b4bada3d8373afb3d5de4904c315fadb4c1eb8b561f0087fcb5caf5a1b2340" }
+linux-x64 = { asset_pattern = "astern-v*-x86_64-unknown-linux-gnu.tar.gz", checksum = "sha256:fff3a29a3f12d18510b85677251fdb55c3e7977a4422c6072ec62c6755a1df68" }
+macos-arm64 = { asset_pattern = "astern-v*-aarch64-apple-darwin.tar.gz", checksum = "sha256:d066871a2647552f7d7f1781544b3709737cbe2356ca0215c0af9d38448f1f59" }
 
 # macOS system toasts (config.toml [ui.toast]) bring Ghostty to the front on click.
 [bootstrap.packages]
