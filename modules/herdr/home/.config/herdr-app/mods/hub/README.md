@@ -27,6 +27,8 @@ instead of touring the spaces:
 6. **To review** (`✎`): tasks still captured whose brief is written: **Ready**, **Start** (ready, then Starting a task), **Edit** (the brief in `$EDITOR`, saved on exit; when it can't be, or the brief changed meanwhile, the tab keeps your text and says where; the tab closes by itself); click to read it
 7. **Finished, not seen yet** (`✓`): Herdr's "done", which turns "idle" once I look at the agent
 
+The agents of the spaces and the board sessions (Board sessions) are in it alike.
+
 A row shows the space, the gist (the question, the `⛔` line, else the handoff's **Done** line), and how long it waits;
 click it to unfold the agent's **handoff**: all it said when its turn ended. Open goes to the agent, `✕` drops it until
 its state changes. `⌘J` walks the queue's agents in this order.
@@ -257,7 +259,25 @@ small `hub-routine.*` folder in the temporary folder. The rail's `↻` does not 
 - **PR watch**: when one of my PRs breaks (CI turns red, changes requested, new unresolved review comments — people or the review bot), or its CI turns green while it is a draft (to mark it ready), the agent on it — its hub task's agent, else any agent whose terminal is on the PR's branch — is told to fix it with the `pr-care` skill, and a toast says so. Agents don't wait for their PR's CI: the hub does, for every PR, as long as it is open.
 - **Recap**: back on a task's space after 15 min away, a toast sums up what its agent and PRs did.
 - **Links**: ⌘-click on a Jira or GitHub PR link in a terminal goes to the agent of the hub task it belongs to (else the browser).
-- **Hub session**: `/hub …` commands go to the Claude of the space named `hub`, started if none.
+- **Hub session**: what the palette and the board still send as `/hub …` goes to the `hub` board session (Board sessions), started if none. `/hub …` typed in any session works too.
+
+## Board sessions
+
+Triage and Spec are conversations, each in a session of its own: a herdr-core terminal with **no space** (so not in
+Spaces), labelled `hub.session=triage|spec|hub` (a spec also `hub.task=<id>`), in `~/.hub/work`. Its command is
+`start_claude` of `~/.hub/state.yaml` (default `claude`) from `zsh -lic`, under fnox when there is one, its first prompt
+the last argument; a spec runs under `astern exec <id>`, so its cost counts for the task.
+
+- **Triage** (board, palette) sends `/hub triage`; **Spec** (a captured card) `Spec <id> with the hub skill`; `hub` takes
+  the palette's status and session, Resume, Hold, and Done, Start and Drop with an old astern.
+- One live session per kind, per task for a spec: the button **peeks** at it over the current tab (closing the peek leaves
+  it running), and starts one only when none lives. A live Triage or Spec gets nothing typed by the button.
+- It waits in the Queue like any agent (permission, `⛔`, question, finished turn), counts in the badge and status bar,
+  and `⌘J` walks it. **Open** peeks, and a finished turn then leaves the Queue. The Stop hook's notification is named
+  Triage / Spec `<id>` / Hub, and its click peeks.
+- The Tasks page lists the live ones with **Open** and **End** (two clicks; the Queue row has it too): `hc kill`, then the
+  terminal and its handoff are removed. One that ends by itself is removed the same way at the next refresh.
+- Peek's **keep** puts it in a tab: it is then an agent of that space.
 
 ## Commands and keys
 
@@ -275,7 +295,7 @@ Keys (in `~/.config/herdr-app/keys.json`, not in the dotfiles): `⌘⌥1` Queue 
 | `routines.js` | Routines page and reader |
 | `panel.js`, `review.js` | right panel |
 | `data.js` | data from astern, `~/.hub`, GitHub and herdr-core; actions (adding, defining, starting, dropping, answers, closing); routine runs and run log |
-| `logic.js` | pure rules (PR state, schedules, events…), tested by `logic.test.mjs`; `data.test.mjs` tests what closing does |
+| `logic.js` | pure rules (PR state, schedules, events…), tested by `logic.test.mjs`; `data.test.mjs` tests what closing does, `sessions.test.mjs` the board sessions, `hook.test.mjs` the Stop hook |
 | `ui.js`, `link.js` | building blocks, link handler |
 
 Develop: `node --test` (`data.test.mjs` runs `data.js` on a fake `herdr` module), `herdr-app check .`. Saving reloads the mod, but sub-modules can stay stale: switch layout away and back (`herdr-app do layout.switch --name main`, then `hub`).

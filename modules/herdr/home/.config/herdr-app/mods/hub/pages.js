@@ -2,9 +2,10 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
 import { theme, run, notify, shared, terminals, readTextFile } from "herdr";
-import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, swapDraft, QUEUE_KINDS } from "./logic.js";
+import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, swapDraft, turnOf, QUEUE_KINDS } from "./logic.js";
 import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, hasBrief, answerRepo,
-  answerDecision, withdrawDecision, learnLesson, closeTask, closeWarning, runAgain, forget, startTask, dropTask, isStarting } from "./data.js";
+  answerDecision, withdrawDecision, learnLesson, closeTask, closeWarning, runAgain, forget, startTask, dropTask, isStarting,
+  boardSessions, openSession, endSession } from "./data.js";
 import { chip, button, link, tint, GLYPH, heading } from "./ui.js";
 
 const STATUS = { captured: ["Captured", "muted"], ready: ["Ready", "accent"], in_progress: ["In progress", "working"],
@@ -100,6 +101,34 @@ export const pages = {
     return action && agent ? button(`act-${pr.url}`, action, () => say(agent.address, prActions([pr]).find(([l]) => l === action)?.[1] ?? action)) : null;
   },
 
+  // Ends a board session, two clicks.
+  endButton(address, id) {
+    const armed = this.armed === id;
+    return button(id, armed ? "Confirm end" : "End", (cx) => {
+      if (!armed) { this.armed = id; return cx.notify(); }
+      this.armed = null;
+      endSession(address);
+    }, { danger: armed });
+  },
+
+  // The live board sessions: kind and task, state, Open, End.
+  renderSessions(list) {
+    const t = theme();
+    const STATE = { working: ["working", "working"], blocked: ["needs your permission", "blocked"], done: ["finished", "done"],
+      idle: ["idle", "idle"], unknown: ["state unknown", "dim"] };
+    return h_flex().flex_wrap().gap(8).items_center()
+      .child(div().text_size(11).text_color(t.dim).child("Sessions"))
+      .children(list.map((a) => {
+        const turn = a.status === "working" || a.status === "blocked" ? null : turnOf(ask(a.address));
+        const [state, color] = turn === "ask" ? ["asks you", "blocked"] : turn === "stuck" ? ["stuck", "blocked"] : STATE[a.status];
+        return h_flex().gap(6).items_center().px(10).py(4).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(12)
+          .child(div().child(a.title))
+          .child(div().text_size(11).text_color(t[color] ?? t.dim).child(state))
+          .child(button(`so-${a.address}`, "Open", () => focusAgent(a.address)))
+          .child(this.endButton(a.address, `se-${a.address}`));
+      }));
+  },
+
   // Define, or Try again: writes over the brief, so a task that has one takes a second click.
   defineButton(x, label) {
     const key = `def-${x.id}`;
@@ -176,6 +205,7 @@ export const pages = {
         .child(x.agent
           ? h_flex().gap(6).child(button(`qo-${id}`, "Open", () => focusAgent(x.agent.address), { primary: true }))
             .child(button(`qd-${id}`, "✕", (cx) => { dismiss(x.agent); cx.notify(); }))
+            .when(Boolean(x.agent.session), (el) => el.child(this.endButton(x.agent.address, `qend-${id}`)))
           : h_flex().gap(6).child(link(`ql-${id}`, "GitHub", x.pr.url)).child(this.prButton(x.pr, null) ?? div()));
       return v_flex().rounded(8).border_1().border_color(unfolded ? tint(t[color], "88") : t.border).bg(t.surface).overflow_hidden()
         .child(head)
@@ -277,16 +307,20 @@ export const pages = {
     for (const x of d.tasks.filter(match)) byCol[columnOf(d, x)]?.push(x);
     if (this.showDone) byCol.done = d.done.filter(match);
 
+    const sessions = boardSessions();
     const card = (x, col) => {
       const agent = agentOf(x);
       const armed = this.armed === x.id;
       const prs = col === "done" ? [] : prsOf(x, d);
       const again = defineLabel(x, d.old);
       const starting = x.status === "ready" && isStarting(x.id);
-      const action = col === "done" || starting || x.definition === "running" || x.definition === "failed" ? null
+      const spec = x.status === "captured" && sessions.some((a) => a.session === "spec" && a.task === x.id);
+      const specButton = () => button(`spec-${x.id}`, "Spec", () => openSession("spec", x.id, `Spec ${x.id} with the hub skill`));
+      const action = spec ? specButton()
+        : col === "done" || starting || x.definition === "running" || x.definition === "failed" ? null
         : agent ? button(`open-${x.id}`, "Open", () => focusAgent(agent.address))
         : x.status === "ready" ? button(`start-${x.id}`, "Start", (cx) => { cx.spawn(async (cx) => { await startTask(x.id); cx.notify(); }); cx.notify(); }, { primary: true })
-        : x.status === "captured" ? button(`spec-${x.id}`, "Spec", () => hub(`Spec ${x.id} with the hub skill`))
+        : x.status === "captured" ? specButton()
         : x.status === "on_hold" ? button(`resume-${x.id}`, "Resume", () => hub(`/hub resume ${x.id}`))
         : null;
       // Finish (started) or drop (not started): first click arms, second runs it.
@@ -304,6 +338,7 @@ export const pages = {
           .when(x.cost_usd != null, (el) => el.child(div().text_size(11).text_color(t.dim).child(costText(x.cost_usd))))
           .when(Boolean(agent), (el) => el.child(div().text_size(12).text_color(t[agent.status] ?? t.dim).child(GLYPH[agent.status] ?? "○"))))
         .child(div().text_size(12.5).text_color(col === "done" ? t.dim : t.foreground).child(x.title))
+        .when(spec, (el) => el.child(div().text_size(11).text_color(t.working).child("spec session live")))
         .when(starting, (el) => el.child(div().text_size(11).text_color(t.working).child("starting…")))
         .when(armed && Boolean(close) && !started(x), (el) => el.child(Input.new(this.reasonInput).h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12)))
         .when(x.definition === "running", (el) => el.child(div().text_size(11).text_color(t.working).child("defining…")))
@@ -326,9 +361,10 @@ export const pages = {
     return v_flex().gap(8).size_full()
       .child(this.pageHeader("Tasks", `${d.tasks.length} open · ${byCol.in_progress.length} in progress · ${byCol.review.length} in review`,
         h_flex().gap(8)
-          .child(button("tasks-triage", "Triage", () => hub("/hub triage")))
+          .child(button("tasks-triage", "Triage", () => openSession("triage", "", "/hub triage")))
           .child(button("tasks-showdone", this.showDone ? "Hide done" : "Show done", (cx) => { this.showDone = !this.showDone; cx.notify(); }))))
       .when(Boolean(d.notice), (el) => el.child(div().p(8).rounded(8).bg(tint(t.blocked, "22")).text_color(t.blocked).text_size(12).child(d.notice ?? "")))
+      .when(sessions.length > 0, (el) => el.child(this.renderSessions(sessions)))
       .child(h_flex().gap(8)
         .child(div().flex_1().child(this.filterInput("tasks")))
         .child(div().flex_1().child(Input.new(this.addInput).h(32).px(10).rounded(8).border_1().border_color(t.input).bg(t.surface).text_size(12.5))))

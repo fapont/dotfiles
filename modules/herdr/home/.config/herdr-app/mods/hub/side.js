@@ -4,7 +4,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, Popup } from "gpui-base";
 import { agents, terminals, spaces, focused, theme, shared, layout, run } from "herdr";
 import { ago } from "./logic.js";
-import { data, needs, queue, ask, prsOf, changedAt, dismiss, say, press, show, focusAgent, SHOWN, runsOf } from "./data.js";
+import { data, allAgents, needs, queue, ask, prsOf, changedAt, dismiss, say, press, show, focusAgent, SHOWN, runsOf } from "./data.js";
 import { GLYPH, heading, lines, tint } from "./ui.js";
 
 export const find = (node, id) => (node?.id === id ? node : (node?.children ?? []).map((c) => find(c, id)).find(Boolean));
@@ -16,7 +16,7 @@ const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}[(]+/u, "").trim();
 // Counts the rail and the status strip share.
 export function counts() {
   const d = data();
-  const all = agents();
+  const all = allAgents();
   return {
     needs: needs().length,
     queue: queue(d).length,

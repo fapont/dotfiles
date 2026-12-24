@@ -1,11 +1,11 @@
 // Data and actions shared by every hub view. The rail copy (always shown) fetches and shares;
 // the other copies only read shared("hub.data") and the live herdr state.
-import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
+import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile, focused } from "herdr";
 import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, isOwned, keepTasks, foldersOf, NO_REPO,
   PR_URL, ticketToClose, closeQuestion, isCloseQuestion, actionsDue, followupState, doneWarning, mcpTools, KEEP_TOOLS,
   byAgent, chosen, wantsAction, keepPrompt, ticketPrompt, runArgs, closeArgs, routineArgs, isRoutineRun,
   keepOptions, KEEP_QUESTION, MAX_OPTIONS, oneLine, JIRA_KEY, dropQuestion, isRepo, branchName, withWhenDone, treeArgs, treeOf,
-  sessionArgv, startTicketPrompt } from "./logic.js";
+  sessionArgv, startTicketPrompt, sessionAgent, turnOf } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
@@ -149,8 +149,17 @@ export function changedAt(a) {
   return null;
 }
 
+// The live board sessions, as agents. One made a tab (peek's "keep") is in a space, so already in agents().
+export function boardSessions() {
+  const inSpaces = new Set(agents().map((a) => a.address));
+  const dismissed = shared("hub.dismissed") ?? {};
+  return terminals().map((t) => sessionAgent(t, dismissed)).filter((a) => a && !inSpaces.has(a.address));
+}
+// Every agent that can wait on me: those of the spaces, and the board sessions.
+export const allAgents = () => [...agents(), ...boardSessions()];
+
 // What waits on me (logic.queueOf): agents blocked, stuck, asking or done unseen, and my PRs ready to merge.
-export const queue = (d = data()) => queueOf(agents(), ask, shared("hub.dismissed") ?? {}, d?.mine ?? [], d?.tasks ?? [], d?.decisions ?? [], followups());
+export const queue = (d = data()) => queueOf(allAgents(), ask, shared("hub.dismissed") ?? {}, d?.mine ?? [], d?.tasks ?? [], d?.decisions ?? [], followups());
 // The urgent part: agents blocked on a permission, stuck, or whose turn ended on a question.
 export const needs = () => queue().filter((x) => ["blocked", "stuck", "ask"].includes(x.kind)).map((x) => x.agent);
 // What an agent said when its turn ended, written by the Stop hook (herdr-turn.sh).
@@ -723,12 +732,85 @@ export async function withdrawDecision(decision) {
   await reloadTasks();
 }
 
-// Runs a /hub command in the hub's own Claude: the agent of the space named "hub", started if none.
-export function hub(command) {
-  const a = agents().find((a) => a.space_name === "hub" && a.app === "claude-code");
-  if (a) return say(a.address, command);
-  run("space.new", { name: "hub", folder: home(), argv: ["zsh", "-lic", "claude"], task: command, focus: false });
-  notify({ title: "hub", body: `Started the hub session for ${command}` });
+// ---- Board sessions (README, "Board sessions"): one live herdr-core terminal per kind, per task for a spec ----
+// How long a start stands for its terminal, until terminals() lists it: a second click starts nothing.
+const STARTING_MS = 30_000;
+const starting = () => shared("hub.starting") ?? {};
+const setStarting = (key, v) => setShared("hub.starting", { ...starting(), [key]: v });
+
+// { address, started }: the live session, else one started with `prompt`. No address: still starting, or it failed
+// (said here).
+async function session(kind, task, prompt) {
+  const live = terminals().find((t) => t.labels?.["hub.session"] === kind && (t.labels["hub.task"] ?? "") === task && t.state !== "finished");
+  if (live) return { address: live.address };
+  const key = `${kind} ${task}`;
+  const pending = starting()[key];
+  if (pending && Date.now() - pending.at < STARTING_MS) return { address: pending.address };
+  // Set before anything is awaited: a second click finds it.
+  const at = Date.now();
+  setStarting(key, { at });
+  try {
+    const argv = sessionArgv(task, await setting("start_claude"), prompt);
+    if (!argv) throw new Error(`Not a task: ${task}`);
+    const r = await must(sh("hc", ["run", "--bg", "--no-parent", "--no-notify", "--json", "--label", `hub.session=${kind}`,
+      ...(task ? ["--label", `hub.task=${task}`] : []), "--cwd", await workFolder(), "--", ...argv]));
+    const { address } = JSON.parse(r.stdout);
+    if (!address) throw new Error("hc run gave no terminal");
+    setStarting(key, { at, address });
+    return { address, started: true };
+  } catch (e) {
+    setStarting(key, undefined);
+    notify({ title: `hub: ${kind} session not started`, body: String(e.message ?? e).slice(0, 200), level: "error" });
+    return {};
+  }
+}
+
+// The app learns of a terminal `hc run` made a moment later: until then terminal.peek fails ("no running terminal").
+// `sleep`: the mod has no timer outside a view.
+async function listed(address) {
+  for (let i = 0; i < 50; i++) {
+    if (terminals().some((t) => t.address === address)) return true;
+    await sh("sleep", ["0.2"]);
+  }
+  return false;
+}
+
+// The button of a session: peeks at it, started first if none lives.
+export async function openSession(kind, task, prompt) {
+  const { address } = await session(kind, task, prompt);
+  if (!address) return;
+  if (await listed(address)) return focusAgent(address, { session: true });
+  notify({ title: `hub: ${kind} session started, not shown`, body: "Herdr does not list its terminal yet: open it again in a moment.", level: "warning" });
+}
+
+// Runs a /hub command in the hub session.
+export async function hub(command) {
+  const { address, started } = await session("hub", "", command);
+  if (started) return notify({ title: "hub", body: `Started the hub session for ${command}` });
+  if (address) return say(address, command);
+  if (starting()["hub "]) notify({ title: "hub", body: `The hub session is still starting: ${command} not sent.`, level: "warning" });
+}
+
+// Removes a finished session's terminal and handoff; the failed `hc rm`, else nothing.
+async function removeSession(address) {
+  const r = await sh("hc", ["rm", address]);
+  if (r.code !== 0) return r;
+  await sh("rm", ["-f", handoffFile(address)]);
+  setShared("hub.starting", Object.fromEntries(Object.entries(starting()).filter(([, v]) => v && v.address !== address)));
+}
+
+export async function endSession(address) {
+  const killed = await sh("hc", ["kill", address]);
+  const r = await removeSession(address);
+  if (r) failed(`hub: session ${address} not ended`, killed.code !== 0 ? killed : r);
+}
+
+// The sessions that ended by themselves.
+export async function cleanSessions() {
+  const r = await sh("hc", ["ls", "--all", "--json"]).catch(() => null);
+  let list = [];
+  try { list = JSON.parse(r.stdout).terminals; } catch {}
+  for (const t of list) if (t.labels?.["hub.session"] && t.state === "finished") await removeSession(t.address);
 }
 
 // The center shows the Tasks page or the work (the shown tab).
@@ -736,9 +818,19 @@ export function show(page) {
   if (page) setShared("hub.page", page);
   run("layout.select", { stack: "center", child: page ? "page" : "main" });
 }
-export function focusAgent(address) {
+// Goes to an agent. A board session has no space: it is peeked at over the current tab, never focused.
+export function focusAgent(address, { session = false } = {}) {
+  const s = boardSessions().find((a) => a.address === address);
   show(null);
-  run("agent.focus", { terminal: address });
+  if (!s && !session) {
+    setShared("hub.peeked", null);
+    return run("agent.focus", { terminal: address });
+  }
+  // Like Herdr's "done": a finished turn is seen once looked at. A question stays.
+  if (s?.status === "done" && !turnOf(ask(address))) dismiss(s);
+  // Where ⌘J goes on from: a peek may leave the focus on the tab under it.
+  setShared("hub.peeked", { address, under: focused()?.terminal });
+  run("terminal.peek", { terminal: address });
 }
 
 // A PR's unresolved review threads, and its reviews that say something, as one list.

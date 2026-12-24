@@ -11,7 +11,7 @@
 import { View } from "gpui-kit";
 import { agents, focused, setShared, shared, setBadge, notify, props, checking, window, nextCommand, layout, run, hc as hcRun } from "herdr";
 import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor, keepTasks, pollEvery, taskOfPr } from "./logic.js";
-import { fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, settleDecisions, settleAsks, pollFollowups, sh, KEEP_RUNS } from "./data.js";
+import { fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, openSession, cleanSessions, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, settleDecisions, settleAsks, pollFollowups, sh, KEEP_RUNS } from "./data.js";
 import { CI, REVIEW } from "./ui.js";
 import { side, centerPage, counts, find } from "./side.js";
 import { pages } from "./pages.js";
@@ -67,6 +67,7 @@ class Hub extends View {
       await settleRepos();
       await settleDecisions();
       await settleAsks();
+      await cleanSessions();
     });
   }
 
@@ -200,16 +201,15 @@ class Hub extends View {
       if (!PANEL_TABS.includes(active)) run("layout.select", { stack: "panel-body", child: "brief" });
       return run("layout.toggle", { id: "panel" });
     }
-    if (c === "triage") return hub("/hub triage");
+    if (c === "triage") return openSession("triage", "", "/hub triage");
     if (c === "status") return hub("/hub status");
-    if (c === "session") {
-      const a = agents().find((a) => a.space_name === "hub" && a.app === "claude-code");
-      return a ? focusAgent(a.address) : hub("/hub status");
-    }
+    if (c === "session") return openSession("hub", "", "/hub status");
     if (c === "next") {
       // The agents in the queue, most urgent first: ⌘J walks it.
       const list = queue().filter((x) => x.agent).map((x) => x.agent);
-      const i = list.findIndex((a) => a.address === focused()?.terminal);
+      const peeked = shared("hub.peeked");
+      const at = peeked && peeked.under === focused()?.terminal ? peeked.address : focused()?.terminal;
+      const i = list.findIndex((a) => a.address === at);
       const a = list[(i + 1) % list.length];
       return a ? focusAgent(a.address) : notify({ title: "hub", body: "Nothing waits on you." });
     }
