@@ -858,4 +858,7 @@ test("pr steps: GitHub's dates; a merge's close is no step, a plain close is; re
   ], [{ conclusion: "SUCCESS", completedAt: at(11) }, { conclusion: "FAILURE", completedAt: at(14) }, { state: "ERROR", createdAt: at(12) }]),
   [["opened", 10], ["ci_failed", 12], ["ready", 11], ["changes_requested", 13], ["approved", 14], ["merged", 15]]);
   assert.deepEqual(steps([{ __typename: "ClosedEvent", createdAt: at(16) }], null), [["opened", 10], ["closed", 16]]);
+  // Closed, reopened, then merged, GitHub dating the merge's close one second later.
+  assert.deepEqual(steps([{ __typename: "ClosedEvent", createdAt: at(12) }, { __typename: "MergedEvent", createdAt: at(15) },
+    { __typename: "ClosedEvent", createdAt: at(15).replace("00Z", "01Z") }], null), [["opened", 10], ["closed", 12], ["merged", 15]]);
 });

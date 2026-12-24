@@ -280,8 +280,8 @@ const REVIEW_STEP = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requeste
 // astern's `pull_request` facts from PR_STEPS' answer. ci_failed: when the head commit's first check failed.
 export function prSteps(url, pr) {
   const events = pr.timelineItems.nodes;
-  // A merge closes the PR too, at the same second.
-  const merges = new Set(events.filter((e) => e.__typename === "MergedEvent").map((e) => e.createdAt));
+  // A merge closes the PR too, at the same second or the next, and a merged PR cannot be reopened.
+  const merged = events.find((e) => e.__typename === "MergedEvent")?.createdAt;
   const red = (pr.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [])
     .filter((c) => RED.includes(c.conclusion ?? c.state)).map((c) => c.completedAt ?? c.createdAt).sort()[0];
   const step = (name, at) => (name && at ? [{ fact: "pull_request", url, step: name, at: Date.parse(at) }] : []);
@@ -289,7 +289,7 @@ export function prSteps(url, pr) {
     e.__typename === "ReadyForReviewEvent" ? step("ready", e.createdAt)
     : e.__typename === "PullRequestReview" ? step(REVIEW_STEP[e.state], e.submittedAt)
     : e.__typename === "MergedEvent" ? step("merged", e.createdAt)
-    : merges.has(e.createdAt) ? [] : step("closed", e.createdAt))];
+    : merged && e.createdAt >= merged ? [] : step("closed", e.createdAt))];
 }
 
 // The tasks' PRs that changed since their steps were recorded: [{ url, task, key }]. `recorded`: { url: key }.
