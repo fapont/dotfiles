@@ -691,7 +691,7 @@ test("activity: a turn holds the wait after it; its tokens show when its cost is
     entry(120_000, "wait", { session: "s", until: "board" }, "agent", 3_720_000),
     entry(3_700_000, "woken", { why: "CI red" }, "board"),
     turn(3_720_000, 3_750_000, { started_by: "board", cost_usd: 0.5, output_tokens: 9 }),
-    turn(4_000_000, null, {}),
+    turn(4_000_000, null, { session_running: true }),
     entry(4_000_001, "turn", { session: "r" }, "routine", 4_000_002),
     entry(4_100_000, "pull_request", { url: "https://github.com/o/k/pull/7", step: "merged" }, "github"),
   ], 4_300_000);
@@ -715,7 +715,7 @@ test("timeline: a column per point and per interval, one cell per line; a night 
     entry(MIN, "turn", { session: "s" }, "agent", 16 * MIN),
     entry(16 * MIN, "wait", { session: "s" }, "agent", 14 * HOUR + 16 * MIN),
     entry(16 * MIN, "asked", {}, "agent"),
-    entry(14 * HOUR + 16 * MIN, "turn", { session: "s" }, "agent", null),
+    entry(14 * HOUR + 16 * MIN, "turn", { session: "s", session_running: true }, "agent", null),
   ], 14 * HOUR + 17 * MIN);
   assert.deepEqual(drawn(g), ["+     ", "  #?.#", "      ", "      "]);
   assert.deepEqual(g.columns.map((c) => [c.px, c.label]), [[16, ""], [10, ""], [31, ""], [16, ""], [120, "14 h"], [10, ""]]);
@@ -741,6 +741,9 @@ test("timeline: an open run goes up to now; a turn left without end before anoth
   // Interrupted: it stopped at a time nobody knows, not now.
   const dead = timeline([entry(0, "run", { name: "fix", state: "interrupted" }, "routine", null)], 60 * MIN);
   assert.equal(dead.columns.length, 1);
+  // Nor is a turn whose session nobody sees running.
+  const old = timeline([entry(0, "turn", { session: "s", session_running: false }, "agent", null)], 60 * MIN);
+  assert.equal(old.columns.length, 1);
 });
 
 test("PRs match a task by a whole Jira key, in any case", () => {

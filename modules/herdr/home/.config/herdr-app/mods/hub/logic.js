@@ -447,14 +447,14 @@ function describe(e) {
 }
 
 // The entries that are shown, each with what it is and where it ends. An open span goes up to now; an interrupted run,
-// or a turn with no end whose session went on or ended since, is not open: its end is unknown, and it takes no time.
+// or a turn with no end whose session went on, ended or is not seen running, is not open: its end is unknown, and it takes no time.
 function shownEntries(entries, now) {
   const list = Array.isArray(entries) ? entries : [];
   const past = (e) => list.some((o) => o.data?.session === e.data?.session && ((o.kind === "turn" && o.at > e.at) || (o.kind === "session_ended" && o.at >= e.at)));
   return list.flatMap((e) => {
     const what = describe(e);
     if (!what) return [];
-    const open = Boolean(what.bar) && e.ended_at == null && e.data?.state !== "interrupted" && !(e.kind === "turn" && past(e));
+    const open = Boolean(what.bar) && e.ended_at == null && e.data?.state !== "interrupted" && !(e.kind === "turn" && (!e.data?.session_running || past(e)));
     return [{ ...e, what, open, end: e.ended_at ?? (open ? now : e.at) }];
   });
 }
@@ -482,7 +482,7 @@ export function activity(entries, now = Date.now()) {
     } else if (row.type === "turn") {
       const wait = e.ended_at == null ? null : waits.get(key(e, e.ended_at));
       row.state = e.open ? "running" : e.ended_at != null ? lasted(e.ended_at - e.at) : "";
-      row.detail = [costText(d.cost_usd) || tokens(d), d.tool_calls != null && `${d.tool_calls} tool calls`,
+      row.detail = [costText(d.cost_usd) || tokens(d), d.tool_calls != null && `${d.tool_calls} tool call${d.tool_calls === 1 ? "" : "s"}`,
         d.tool_errors > 0 && `${d.tool_errors} in error`, wait && `${wait.open ? "waiting" : "waited"} ${lasted(wait.end - wait.at)}`]
         .filter(Boolean).join(" · ");
     } else if (row.type === "wait") {
