@@ -399,40 +399,101 @@ export function routineArgs({ astern, claudeDir = "", id, name, why, cmd }) {
 // A run a routine made for a pull request, told by its reason: the board's own never have such a one.
 export const isRoutineRun = (run) => EVENTS.some((e) => run.why?.startsWith(`${e} `)) && /#\d+$/.test(run.why);
 
-// ---- A task's activity, from `astern log --json`: runs, decisions and moves, newest first, runs of one name in a row
-// as one. Every text in it is from outside: shown as plain text, one line.
-export function activity(events, max = 50) {
-  const list = Array.isArray(events) ? events : [];
-  const ends = new Map(list.filter((e) => e.kind === "run_ended").map((e) => [e.data?.run, e.data]));
-  const questions = new Map(list.filter((e) => e.kind === "asked").map((e) => [e.data?.decision, e.data?.question]));
-  const lessons = new Map(list.filter((e) => e.kind === "learned").map((e) => [e.data?.lesson, e.data?.text]));
+// ---- A task's life, from `astern timeline --json`: entries { at, ended_at (spans only), actor, kind, data }, oldest
+// first. Every text in it is from outside: shown as plain text, one line.
+const PR_STEP = { opened: ["PR opened", "○"], ready: ["PR ready", "◎"], ci_failed: ["CI red", "✗"],
+  changes_requested: ["Changes requested", "±"], approved: ["PR approved", "✓"], merged: ["PR merged", "●"], closed: ["PR closed", "⊘"] };
+const TURN_BY = { person: "me", board: "the board", background: "a background job", agent: "an agent", program: "a program" };
+const LINE_OF = { person: 0, agent: 1, board: 1, routine: 2, github: 3 };
+
+const lasted = (ms) => (ms < 60_000 ? "<1m" : ago(ms));
+const count = (n) => (n < 1000 ? String(n) : n < 1e6 ? `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k` : `${(n / 1e6).toFixed(1)}M`);
+// Unknown figures are left out, never zero. "in" counts what the cache served too.
+const tokens = (d) => {
+  const known = [d.input_tokens, d.cache_read_tokens, d.cache_creation_tokens].filter((n) => n != null);
+  return [d.output_tokens != null && `${count(d.output_tokens)} out`, known.length > 0 && `${count(known.reduce((a, b) => a + b))} in`]
+    .filter(Boolean).join(" · ");
+};
+
+// What an entry is, for the drawing (a span's bar, or a point's glyph) and the list; null: in neither. A run's turns
+// are its run.
+function describe(e) {
+  const d = e.data ?? {};
+  switch (e.kind) {
+    case "turn": return e.actor === "routine" ? null : { type: "turn", bar: "work", title: TURN_BY[d.started_by] ? `Turn by ${TURN_BY[d.started_by]}` : "Turn" };
+    case "wait": return { type: "wait", bar: "wait", title: "Waiting" };
+    case "run": return { type: "run", bar: "run", title: d.name, name: d.name, routine: isRoutineRun(d),
+      state: d.exit_code != null ? `exit ${d.exit_code}` : "not ended", failed: d.exit_code != null && d.exit_code !== 0, detail: d.summary ?? d.why };
+    case "pull_request": {
+      if (!PR_STEP[d.step]) return null;
+      const [title, glyph] = PR_STEP[d.step];
+      const m = /^https:\/\/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)$/.exec(d.url);
+      return { type: "pr", glyph, title, failed: d.step === "ci_failed", detail: m ? `${m[1]}#${m[2]}` : d.url, url: m ? d.url : null };
+    }
+    case "woken": return { type: "woken", glyph: "↯", title: "Woken by the board", detail: d.why };
+    case "session_ended": return { type: "end", glyph: "×", title: "Session ended" };
+    case "reported": return { type: "report", glyph: "≡", title: "Report", detail: d.text };
+    case "asked": return { type: "decision", glyph: "?", title: "Asked", detail: d.question };
+    case "answered": return { type: "decision", glyph: "◆", title: `Answered: ${d.answer?.join(", ") ?? d.text ?? ""}`, detail: d.question };
+    case "withdrawn": return { type: "decision", glyph: "◇", title: "Withdrawn", detail: d.question };
+    case "learned": return { type: "lesson", glyph: "✎", title: d.text };
+    case "unlearned": return { type: "lesson", glyph: "✎", title: "Lesson removed" };
+    case "captured": return { type: "move", glyph: "+", title: "Captured" };
+    case "moved": return { type: "move", glyph: "→", title: `${d.from} → ${d.to}`, detail: d.reason };
+    case "held": return { type: "move", glyph: "‖", title: "On hold", detail: d.reason };
+    case "resumed": return { type: "move", glyph: "▸", title: "Resumed", detail: d.reason };
+    default: return null;
+  }
+}
+
+// The entries that are shown, each with what it is and where it ends. An open span goes up to now; a turn with no end
+// whose session went on or ended since is not open: its end is unknown, and it takes no time.
+function shownEntries(entries, now) {
+  const list = Array.isArray(entries) ? entries : [];
+  const past = (e) => list.some((o) => o.data?.session === e.data?.session && ((o.kind === "turn" && o.at > e.at) || (o.kind === "session_ended" && o.at >= e.at)));
+  return list.flatMap((e) => {
+    const what = describe(e);
+    if (!what) return [];
+    const open = Boolean(what.bar) && e.ended_at == null && !(e.kind === "turn" && past(e));
+    return [{ ...e, what, open, end: e.ended_at ?? (open ? now : e.at) }];
+  });
+}
+
+// The list, newest first: runs of one name in a row are one row, and a turn holds the wait after it.
+export function activity(entries, now = Date.now()) {
+  const list = shownEntries(entries, now);
+  const key = (e, at) => `${e.data?.session} ${at}`;
+  const waits = new Map(list.filter((e) => e.kind === "wait").map((e) => [key(e, e.at), e]));
+  const ends = new Set(list.filter((e) => e.kind === "turn" && e.ended_at != null).map((e) => key(e, e.ended_at)));
+  const questions = new Map(list.filter((e) => e.kind === "asked").map((e) => [e.data.decision, e.data.question]));
+  const lessons = new Map(list.filter((e) => e.kind === "learned").map((e) => [e.data.lesson, e.data.text]));
   const rows = [];
   for (let i = list.length - 1; i >= 0; i--) {
-    const { seq, at, kind, data = {} } = list[i];
-    let row;
-    if (kind === "run_started") {
+    const e = list[i], d = e.data ?? {};
+    let row = { ...e.what };
+    if (row.type === "run") {
       const last = rows.at(-1);
       // The board's `close` never folds into a routine of that name: its failure would not show.
-      const routine = isRoutineRun(data);
-      if (last && last.name === data.name && last.routine === routine) {
+      if (last?.name === row.name && last.routine === row.routine) {
         last.times++;
         continue;
       }
-      const end = ends.get(data.run);
-      row = { type: "run", name: data.name, routine, times: 1, title: data.name, state: end ? `exit ${end.exit_code}` : "not ended",
-        failed: Boolean(end && end.exit_code !== 0), detail: end?.summary ?? data.why };
-    } else if (["asked", "answered", "withdrawn"].includes(kind)) {
-      const answer = data.answer?.join(", ") ?? data.text;
-      row = { type: "decision", title: kind === "asked" ? "Asked" : kind === "answered" ? `Answered: ${answer ?? ""}` : "Withdrawn",
-        detail: data.question ?? questions.get(data.decision) };
-    } else if (kind === "learned" || kind === "unlearned") {
-      row = { type: "lesson", title: kind === "learned" ? data.text : "Lesson removed", detail: kind === "learned" ? "" : lessons.get(data.lesson) };
-    } else if (["captured", "moved", "held", "resumed"].includes(kind)) {
-      row = { type: "move", title: kind === "moved" ? `${data.from} → ${data.to}` : kind === "held" ? "On hold" : kind === "resumed" ? "Resumed" : "Captured",
-        detail: kind === "captured" ? "" : data.reason };
-    } else continue;
-    if (rows.length === max) break;
-    rows.push({ ...row, seq, at, title: oneLine(row.title), detail: oneLine(row.detail) });
+      row.times = 1;
+    } else if (row.type === "turn") {
+      const wait = e.ended_at == null ? null : waits.get(key(e, e.ended_at));
+      row.state = e.open ? "running" : e.ended_at != null ? lasted(e.ended_at - e.at) : "";
+      row.detail = [costText(d.cost_usd) || tokens(d), d.tool_calls != null && `${d.tool_calls} tool calls`,
+        d.tool_errors > 0 && `${d.tool_errors} in error`, wait && `${wait.open ? "waiting" : "waited"} ${lasted(wait.end - wait.at)}`]
+        .filter(Boolean).join(" · ");
+    } else if (row.type === "wait") {
+      if (ends.has(key(e, e.at))) continue;
+      row.state = lasted(e.end - e.at);
+    } else if (row.type === "decision") {
+      row.detail ??= questions.get(d.decision);
+    } else if (e.kind === "unlearned") {
+      row.detail = lessons.get(d.lesson);
+    }
+    rows.push({ ...row, id: i, at: e.at, title: oneLine(row.title), detail: oneLine(row.detail) });
   }
   return rows;
 }

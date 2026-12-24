@@ -20,7 +20,7 @@ export const panel = {
     this.threads = [];
     this.sent = new Set();
     if (this.view === "brief" || this.view === "prs") cx.timer.every(15_000, (cx) => this.loadBrief(cx, true));
-    // `astern log` slows down with thousands of runs: read only while it is what the panel shows.
+    // `astern timeline` slows down with thousands of runs: read only while it is what the panel shows.
     if (this.view === "brief") cx.timer.every(60_000, (cx) => {
       if (this.doc === "activity" && find(layout(), "panel-body")?.active === "brief") this.loadActivity(cx, true);
     });
@@ -54,7 +54,7 @@ export const panel = {
     });
   },
 
-  // The task's runs, decisions and moves (`astern log`), only once asked for.
+  // The task's life (`astern timeline`), only once asked for.
   loadActivity(cx, again) {
     const task = taskHere();
     if (!task || this.logReading || (!again && this.log?.id === task.id)) return;
@@ -62,11 +62,16 @@ export const panel = {
     const log = this.log;
     this.logReading = true;
     cx.spawn(async (cx) => {
-      const r = await sh("astern", ["log", log.id, "--json"]).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
+      const r = await sh("astern", ["timeline", log.id, "--json"]).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
       this.logReading = false;
       try {
-        if (r.code !== 0) throw new Error(errorLine(r));
-        log.rows = activity(JSON.parse(r.stdout));
+        // Exit 2, a usage error: an astern with no `timeline`.
+        if (r.code === 2) Object.assign(log, { entries: null, rows: null, old: true });
+        else {
+          if (r.code !== 0) throw new Error(errorLine(r));
+          const entries = JSON.parse(r.stdout);
+          Object.assign(log, { rows: activity(entries), entries, old: false });
+        }
         log.error = null;
       } catch (e) {
         log.error = `Could not read the activity: ${String(e.message ?? e).slice(0, 200)}`;
@@ -77,8 +82,9 @@ export const panel = {
 
   activityList() {
     const t = theme();
+    if (this.log?.old) return [div().text_color(t.dim).child("The activity needs astern 0.0.11.")];
     if (!this.log?.rows) return [div().text_color(this.log?.error ? t.blocked : t.dim).child(this.log?.error ?? "Loading…")];
-    const icon = { run: "↻", decision: "◇", move: "→", lesson: "✎" };
+    const icon = { turn: "▶", wait: "…", run: "↻", decision: "◇", move: "→", lesson: "✎", report: "≡", woken: "↯", pr: "⑂", end: "×" };
     // A refresh that failed keeps the rows, and says they may be old.
     const stale = this.log.error ? [div().pb(4).text_size(12).text_color(t.blocked).child(this.log.error)] : [];
     return [...stale, ...this.log.rows.map((e) => h_flex().gap(8).items_start().py(4).text_size(12)
@@ -86,7 +92,7 @@ export const panel = {
       .child(v_flex().flex_1().min_w(0)
         .child(h_flex().gap(6).child(div().child(e.times > 1 ? `${e.title} ×${e.times}` : e.title))
           .when(Boolean(e.state), (el) => el.child(div().text_color(e.failed ? t.blocked : t.dim).child(e.state))))
-        .when(Boolean(e.detail), (el) => el.child(div().truncate().text_color(t.dim).child(e.detail))))
+        .when(Boolean(e.detail), (el) => el.child(e.url ? link(`act-${e.id}`, e.detail, e.url) : div().truncate().text_color(t.dim).child(e.detail))))
       .child(div().flex_none().text_color(t.dim).child(ago(Date.now() - e.at))))];
   },
 
