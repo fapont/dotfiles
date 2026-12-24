@@ -15,13 +15,22 @@ export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 export const bin = (name) => shared("hub.bin")?.[name] ?? name;
 async function resolveBins() {
   const r = await exec("zsh", ["-lic", 'for b in astern yq gh hc git wt herdr-app; do print -r -- "$b=$(whence -p $b)"; done; print -r -- "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR"'], { timeout: 20_000 });
-  setShared("hub.bin", Object.fromEntries(r.stdout.split("\n").map((l) => l.split("=")).filter(([k, v]) => k && v)));
+  // A shell that failed or was cut found nothing: the paths known so far stay.
+  if (r.code === 0) setShared("hub.bin", Object.fromEntries(r.stdout.split("\n").map((l) => l.split("=")).filter(([k, v]) => k && v)));
 }
 
-// Looked up at each start and again after astern fails: the paths hold a version, which an update leaves behind.
+// Looked up at each start, again after astern fails and every 5 minutes: the paths hold a version, which an update
+// leaves behind, and the old astern may go on working.
 // Not in `shared`: the app keeps that on disk, so an old lookup would pass for this start's.
-let bins = null;
-export const freshBins = () => (bins ??= resolveBins().catch(() => {}));
+const BINS_MS = 5 * 60_000;
+let bins = null, binsAt = 0;
+export const freshBins = () => {
+  if (!bins || Date.now() - binsAt > BINS_MS) {
+    binsAt = Date.now();
+    bins = resolveBins().catch(() => {});
+  }
+  return bins;
+};
 
 export async function sh(cmd, args, opts = {}) {
   if (cmd === "astern") await freshBins();

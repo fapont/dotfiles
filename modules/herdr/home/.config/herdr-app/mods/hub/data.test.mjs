@@ -453,6 +453,52 @@ test("tools: looked up at each start, over the path kept on disk, and again afte
   }
 });
 
+test("tools: an update is found while the old astern still works, and a lookup that fails keeps the paths known", async (t) => {
+  // Given
+  const w = world();
+  t.mock.timers.enable({ apis: ["Date"], now: 1e12 });
+  let installed = "0.0.7", broken = false, called = [];
+  const exec = w.exec;
+  w.exec = async (cmd, args) => {
+    if (cmd === "zsh") return broken ? no("killed") : ok(`astern=/v/${installed}/astern\n`);
+    if (cmd.endsWith("/astern")) called.push(cmd.split("/")[2]);
+    return exec(cmd.endsWith("/astern") ? "astern" : cmd, args);
+  };
+  const started = await import("./data.js?stale");
+  const versions = async () => { called = []; await started.reloadTasks(); return [...new Set(called)]; };
+  const seen = [await versions()];
+  // When
+  installed = "0.0.8";
+  seen.push(await versions());
+  t.mock.timers.tick(5 * 60_000 + 1);
+  seen.push(await versions());
+  broken = true;
+  t.mock.timers.tick(5 * 60_000 + 1);
+  seen.push(await versions());
+  // Then
+  assert.deepEqual(seen, [["0.0.7"], ["0.0.7"], ["0.0.8"], ["0.0.8"]]);
+});
+
+test("tools: an astern refused by a newer daemon (exit 8) is looked up again", async () => {
+  // Given
+  const w = world();
+  const exec = w.exec;
+  let installed = "0.0.8";
+  w.exec = async (cmd, args) => {
+    if (cmd === "zsh") return ok(`astern=/v/${installed}/astern\n`);
+    if (!cmd.endsWith("/astern")) return exec(cmd, args);
+    return cmd.includes(installed) ? exec("astern", args) : no("the daemon is astern 0.0.9, newer than this 0.0.8", 8);
+  };
+  const started = await import("./data.js?outdated");
+  await started.reloadTasks();
+  // When
+  installed = "0.0.9";
+  const refused = await started.reloadTasks();
+  const found = await started.reloadTasks();
+  // Then
+  assert.deepEqual([refused.astern, found.astern, w.store["hub.bin"].astern], [false, true, "/v/0.0.9/astern"]);
+});
+
 test("routine: a task's pull request run goes through astern, any other as before", async () => {
   // Given
   const w = world();

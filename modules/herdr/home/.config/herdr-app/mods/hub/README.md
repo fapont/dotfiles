@@ -76,7 +76,8 @@ define_claude: claude --model haiku --allowedTools WebFetch mcp__<server>__<read
 Give it read tools only: the tracker's and Slack's get/search ones, named as `/mcp` lists them in a Claude session.
 astern lets the agent write its own task and nothing else, but what my Claude settings allow stays allowed.
 
-It needs astern 0.0.4: an older one still lists and adds, and says so.
+It needs astern 0.0.4: an older one still lists and adds, and says so. After an update, the board finds the new
+version by itself: at the next refresh when the old one fails, within 5 minutes otherwise.
 
 ## Starting a task
 
