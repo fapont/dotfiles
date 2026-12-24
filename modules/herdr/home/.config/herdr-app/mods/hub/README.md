@@ -23,7 +23,7 @@ instead of touring the spaces:
 3. **Questions** (`?`): its turn ended on a question
 4. **Decisions** (`◇`): the repo of a task that has none (below)
 5. **Ready to merge**: my approved, green PRs (Merge, two clicks)
-6. **To review** (`✎`): tasks still captured whose brief is written: **Ready**, **Start** (ready, then `/hub start`), **Edit** (the brief in `$EDITOR`, saved on exit; when it can't be, or the brief changed meanwhile, the tab keeps your text and says where); click to read it
+6. **To review** (`✎`): tasks still captured whose brief is written: **Ready**, **Start** (ready, then `/hub start`), **Edit** (the brief in `$EDITOR`, saved on exit; when it can't be, or the brief changed meanwhile, the tab keeps your text and says where; the tab closes by itself); click to read it
 7. **Finished, not seen yet** (`✓`): Herdr's "done", which turns "idle" once I look at the agent
 
 A row shows the space, the gist (the question, the `⛔` line, else the handoff's **Done** line), and how long it waits;
@@ -51,13 +51,15 @@ is in Captured at once. A reference already held says which task holds it, close
 
 Then `astern define <id>` writes its title, brief, repo and branch in the background, any number side by side. The card
 says `defining…`, or `definition failed` with **Try again** (log: `astern show <id> --json`, `.definition.log`). A
-captured card with no definition (never asked, or it could not start) has **Define**, which writes over its brief. It
-runs from `zsh -lic` in `~`, under `fnox exec` when there is one, so the agent has my credentials.
+captured card with no definition (never asked, or it could not start) has **Define**. Both write over the
+brief: a task that has one takes a second click (`Replace the brief?`). It runs from `zsh -lic` in `~`, under
+`fnox exec` when there is one, so the agent has my credentials.
 
 A task defined without a repo gets a question (`astern ask --key repo`): the likely folders of `~/Doctolib` (named in
 its title, brief or links, else used by other tasks), `no repo`, or another folder typed in the unfolded row. The mod
 links the answer, from the Queue or from `astern answer`, whatever the task has moved on to. Only the name of a folder
-that exists is taken. A question whose task got a repo elsewhere, or was closed, is withdrawn.
+that exists is taken. A definition that wrote `owner/name` is corrected first: `doctolib/kube` becomes `kube`, another
+owner's is removed, then the question asked if none is left. A question whose task got a repo elsewhere, or was closed, is withdrawn.
 
 The agent is `claude`, or the `define_claude` key of `~/.hub/state.yaml` (astern's `ASTERN_CLAUDE`, split on spaces, so
 no rule with a space in it):

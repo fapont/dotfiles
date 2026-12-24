@@ -301,13 +301,15 @@ export function defineArgs(id, claude = "") {
 
 // The `zsh` arguments that open a brief in $EDITOR and save it back. The temp file holds the only copy of what was
 // typed: it goes once the save is done or nothing changed, else it stays and the tab says where.
+// The app replaces a tab's command by a shell when it ends: the terminal is ended instead, which closes the tab.
 export function editArgs(id) {
   if (!taskId(id)) return null;
   const read = `astern show ${id} --json | jq -ej .brief`;
   // `command`: rm and cp are aliased to ask in my shell.
   return ["-lic", `setopt pipefail
 f=$(mktemp "\${TMPDIR:-/tmp}/brief.XXXXXX") || exit
-keep() { print -r -- "$1 Your text is in $f"; print "Press Enter to close."; read; command rm -f $f.was $f.now; exit 0 }
+leave() { [[ -n $HC_TERMINAL_ID ]] && hc kill $HC_TERMINAL_ID >/dev/null 2>&1; exit 0 }
+keep() { print -r -- "$1 Your text is in $f"; print "Press Enter to close."; read; command rm -f $f.was $f.now; leave }
 if ${read} >$f && command cp -f $f $f.was; then
   \${=EDITOR:-vi} $f; edited=$?
   if command cmp -s $f $f.was; then :
@@ -320,7 +322,8 @@ if ${read} >$f && command cp -f $f $f.was; then
 else
   print "The brief could not be read. Press Enter to close."; read
 fi
-command rm -f $f $f.was $f.now`];
+command rm -f $f $f.was $f.now
+leave`];
 }
 
 // The button that (re)starts a captured task's definition, when it has none running or done.
@@ -330,6 +333,12 @@ export const defineLabel = (task, old) => task.status !== "captured" || old ? nu
 export const NO_REPO = "no repo";
 // A repo is one folder name, never a path or an option. `ls -1p`'s output: folders end with "/".
 export const foldersOf = (ls) => ls.split("\n").filter((l) => /^\w[\w.-]*\/$/.test(l)).map((l) => l.slice(0, -1));
+
+// A repo a definition wrote as owner/name, where a folder's name is meant: ours keeps its name, cloned or not
+// (/hub start clones it); another owner's has no folder here.
+export const isOwned = (repo) => repo.includes("/");
+const toCorrect = (t) => (t.status === "captured" && t.definition === "done" ? t.repos.filter(isOwned) : []);
+const ownName = (repo) => repo.match(/^doctolib\/(\w[\w.-]*)$/i)?.[1];
 
 // The folders a task most likely belongs to: named in its title, brief or links, else the ones other tasks use.
 export function likelyRepos(task, folders, tasks = []) {
@@ -345,14 +354,17 @@ export function likelyRepos(task, folders, tasks = []) {
 }
 
 // What the repo questions still need, over the open `tasks`: { withdraw } a moot one (repo set, task `closed`),
-// { id, repo } links an answer, { id, options } asks. A captured task is asked once its definition left it without a
-// repo, and again only after an answer that names no folder (given outside the board).
+// { id, drop, add } corrects what a definition wrote, { id, repo } links an answer, { id, options } asks. A captured
+// task is asked once its definition left it without a repo, and again only after an answer that names no folder (given
+// outside the board).
 // shortcut: a repo removed by hand from a task is linked again from its answer; drop the answer's key then.
 export function repoSteps(tasks, decisions, folders, closed = []) {
-  const moot = decisions.filter((d) => d.state === "open" && (closed.includes(d.task) || tasks.some((t) => t.id === d.task && t.repos.length)))
+  const moot = decisions.filter((d) => d.state === "open" && (closed.includes(d.task) || tasks.some((t) => t.id === d.task && t.repos.length > toCorrect(t).length)))
     .map((d) => ({ withdraw: d.id }));
   if (!folders.length) return moot;
   return [...moot, ...tasks.flatMap((t) => {
+    const drop = toCorrect(t);
+    if (drop.length) return [{ id: t.id, drop, add: [...new Set(drop.map(ownName))].filter((r) => r && !t.repos.includes(r)) }];
     if (t.repos.length) return [];
     const last = decisions.findLast((d) => d.task === t.id);
     if (last && last.state !== "answered") return [];

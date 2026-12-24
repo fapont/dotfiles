@@ -3,7 +3,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
 import { theme, run, notify, shared, terminals, readTextFile } from "herdr";
 import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, swapDraft, QUEUE_KINDS } from "./logic.js";
-import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, answerRepo } from "./data.js";
+import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, hasBrief, answerRepo } from "./data.js";
 import { chip, button, link, tint, GLYPH, heading } from "./ui.js";
 
 const STATUS = { captured: ["Captured", "muted"], ready: ["Ready", "accent"], in_progress: ["In progress", "working"],
@@ -73,6 +73,26 @@ export const pages = {
       run("hub.refresh");
     }, { danger: armed, primary: !armed });
     return action && agent ? button(`act-${pr.url}`, action, () => say(agent.address, prActions([pr]).find(([l]) => l === action)?.[1] ?? action)) : null;
+  },
+
+  // Define, or Try again: writes over the brief, so a task that has one takes a second click.
+  defineButton(x, label) {
+    const key = `def-${x.id}`;
+    const armed = this.armed === key;
+    return button(key, armed ? "Replace the brief?" : label, (cx) => {
+      if (armed) {
+        this.armed = null;
+        define(x.id);
+        return cx.notify();
+      }
+      if (this.readingBrief) return;
+      this.readingBrief = true;
+      cx.spawn(async (cx) => {
+        if (await hasBrief(x.id).finally(() => (this.readingBrief = false))) this.armed = key;
+        else define(x.id);
+        cx.notify();
+      });
+    }, { danger: armed, primary: !armed && label === "Try again" });
   },
 
   // ---- Queue: what waits on me, most urgent first (logic.queueOf). An agent's row unfolds its handoff: all it
@@ -209,7 +229,7 @@ export const pages = {
           .child(chip(prState(pr)[0].replace("Blocked: ", ""), prState(pr)[1], true))))
         .when(Boolean(action || close), (el) => el.child(h_flex().gap(6).pt(2)
           .when(Boolean(action), (e) => e.child(action))
-          .when(Boolean(again), (e) => e.child(button(`def-${x.id}`, again, () => define(x.id), { primary: again === "Try again" })))
+          .when(Boolean(again), (e) => e.child(this.defineButton(x, again)))
           .when(x.status === "in_progress", (e) => e.child(button(`hold-${x.id}`, "Hold", () => hub(`/hub hold ${x.id}`))))
           .child(div().flex_1())
           .when(Boolean(close), (e) => e.child(close))));

@@ -234,6 +234,9 @@ test("add: when a repo is asked, and linked", async () => {
   assert.deepEqual(steps({}, dec({ answer_text: " web " })), [{ id: "t-1", repo: "web" }]);
   for (const bad of ["../etc", "/tmp/x", "--link=pr:x", "nope"]) assert.deepEqual(steps({}, dec({ answer_text: bad })), [{ id: "t-1", options: ["web"] }], "asked again, never linked");
   assert.deepEqual(repoSteps([task({})], [], []), []);
+  assert.deepEqual(steps({ repos: ["Doctolib/api", "cli/cli"] }), [{ id: "t-1", drop: ["Doctolib/api", "cli/cli"], add: ["api"] }]);
+  assert.deepEqual([steps({ repos: ["api"] }), steps({ repos: ["cli/cli"], status: "ready" })], [[], []], "not cloned yet, or set by hand");
+  assert.deepEqual(steps({ repos: ["cli/cli"] }, dec({ id: "d-1", state: "open" })), [{ id: "t-1", drop: ["cli/cli"], add: [] }], "its question still stands");
 });
 
 test("add: what to review and decide waits in the queue", async () => {
@@ -268,21 +271,23 @@ test("edit: saves what changed, and keeps the file whenever it could not", async
     fs.writeFileSync(`${dir}/brief.json`, JSON.stringify({ brief: "one\n" }));
     stub("astern", `case $1 in show) cat ${dir}/brief.json;; update) [ ${mode} = refused ] && { echo "brief: too long" >&2; exit 3; }; cp "$4" ${dir}/saved;; esac`);
     stub("herdr-app", `echo "$@" >> ${dir}/app`);
+    stub("hc", `echo "$@ $(ls ${dir}/tmp | wc -l | tr -d " ")" >> ${dir}/hc.log`);
     stub("editor", [mode !== "unchanged" && 'echo two >> "$1"', mode === "meanwhile" && `echo '{"brief":"theirs"}' > ${dir}/brief.json`,
       mode === "failing" && "exit 1"].filter(Boolean).join("\n") || ":");
     const out = execFileSync("zsh", ["-f", "-c", editArgs("t-1")[1]], { input: "\n", encoding: "utf8",
-      env: { HOME: dir, TMPDIR: `${dir}/tmp`, EDITOR: `${dir}/editor`, PATH: `${dir}:${process.env.PATH}` }, stdio: ["pipe", "pipe", "pipe"] });
+      env: { HOME: dir, TMPDIR: `${dir}/tmp`, EDITOR: `${dir}/editor`, HC_TERMINAL_ID: "t7", PATH: `${dir}:${process.env.PATH}` }, stdio: ["pipe", "pipe", "pipe"] });
     const read = (f) => (fs.existsSync(`${dir}/${f}`) ? fs.readFileSync(`${dir}/${f}`, "utf8") : null);
     const kept = fs.readdirSync(`${dir}/tmp`).map((f) => fs.readFileSync(`${dir}/tmp/${f}`, "utf8"));
-    const got = { out, saved: read("saved"), app: read("app"), kept };
+    const got = { out, saved: read("saved"), app: read("app"), hc: read("hc.log"), kept };
     fs.rmSync(dir, { recursive: true });
     return got;
   };
-  assert.deepEqual(run("saved"), { out: "", saved: "one\ntwo\n", app: "do hub.refresh\n", kept: [] });
-  assert.deepEqual(run("unchanged"), { out: "", saved: null, app: null, kept: [] });
+  assert.deepEqual(run("saved"), { out: "", saved: "one\ntwo\n", app: "do hub.refresh\n", hc: "kill t7 0\n", kept: [] });
+  assert.deepEqual(run("unchanged"), { out: "", saved: null, app: null, hc: "kill t7 0\n", kept: [] });
   for (const [mode, why] of [["refused", /not saved/i], ["meanwhile", /changed meanwhile/i], ["failing", /editor failed/i]]) {
     const got = run(mode);
     assert.deepEqual([got.saved, got.kept], [null, ["one\ntwo\n"]], mode);
+    assert.equal(got.hc, "kill t7 1\n", `${mode}: the tab closes once read`);
     assert.match(got.out, why, mode);
     assert.match(got.out, /\/tmp\/brief\.\w+.*Press Enter/s, mode);
   }

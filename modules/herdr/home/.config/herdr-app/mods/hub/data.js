@@ -1,7 +1,7 @@
 // Data and actions shared by every hub view. The rail copy (always shown) fetches and shares;
 // the other copies only read shared("hub.data") and the live herdr state.
 import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
-import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, keepTasks, foldersOf, NO_REPO } from "./logic.js";
+import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, isOwned, keepTasks, foldersOf, NO_REPO } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
@@ -209,6 +209,9 @@ export async function define(id) {
   await reloadTasks();
 }
 
+// Read when asked: the board's own list has no brief for a task still to define. Unknown counts as one.
+export const hasBrief = (id) => json("astern", ["show", id, "--json"]).then((t) => Boolean(t.brief?.trim()), () => true);
+
 export async function moveReady(id, { start = false } = {}) {
   const r = await astern("move", id, "ready");
   if (r.code !== 0) return failed(`${id} not moved`, r);
@@ -246,15 +249,20 @@ export async function answerRepo(decision, answer, { free = false } = {}) {
 // (logic.repoSteps). No agent.
 export async function settleRepos() {
   const d = data();
-  if (!d?.astern || d.old || !d.decisions || !(d.tasks.some((t) => !t.repos.length) || d.decisions.some((x) => x.state === "open"))) return;
+  if (!d?.astern || d.old || !d.decisions || !(d.tasks.some((t) => !t.repos.length || t.repos.some(isOwned)) || d.decisions.some((x) => x.state === "open"))) return;
   const steps = repoSteps(d.tasks, d.decisions, await repoFolders(), d.closed);
+  let renamed = false;
   for (const s of steps) {
     const r = s.withdraw ? await astern("withdraw", s.withdraw)
+      : s.drop ? await astern("update", s.id, ...s.add.map((r) => `--repo=${r}`), ...s.drop.map((r) => `--remove-repo=${r}`))
       : s.repo ? await astern("update", s.id, "--repo", s.repo)
       : await astern("ask", s.id, "Which repo is this task in?", "--key", "repo", "--text", ...[...s.options, NO_REPO].map((o) => `--option=${o}`));
-    if (r.code !== 0) failed(s.withdraw ? `${s.withdraw}: not withdrawn` : `${s.id}: repo ${s.repo ? "not linked" : "not asked"}`, r);
+    if (r.code !== 0) failed(s.withdraw ? `${s.withdraw}: not withdrawn` : `${s.id}: repo ${s.drop ? "not corrected" : s.repo ? "not linked" : "not asked"}`, r);
+    else renamed ||= Boolean(s.drop);
   }
   if (steps.length) await loadTasks();
+  // A task left with no repo is asked at once.
+  if (renamed) await settleRepos();
 }
 
 // Runs a /hub command in the hub's own Claude: the agent of the space named "hub", started if none.
