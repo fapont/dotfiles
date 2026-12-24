@@ -38,7 +38,8 @@ async function stop(message, env = {}, { hang = false, exit = 0 } = {}) {
     const r = spawnSync("sh", [script, "stop"], { input: JSON.stringify({ last_assistant_message: message, session_id: "s-1" }),
       encoding: "utf8", env: { HOME: dir, PATH: `${dir}:${process.env.PATH}`, ASTERN_TASK: "t-1", ...env } });
     const took = Date.now() - at;
-    for (let i = 0; i < 30 && !fs.existsSync(`${dir}/report`); i++) await new Promise((done) => setTimeout(done, 10));
+    // Sent in the background, up to 400 ms after the start on macOS. With no report, all of the wait passes.
+    for (let i = 0; i < 200 && !fs.existsSync(`${dir}/report`); i++) await new Promise((done) => setTimeout(done, 10));
     const report = fs.existsSync(`${dir}/report`) ? fs.readFileSync(`${dir}/report`, "utf8") : null;
     return { status: r.status, out: r.stdout + r.stderr, took, report, herdr: fs.existsSync(`${dir}/herdr`) };
   } finally {
@@ -57,9 +58,10 @@ test("Stop hook: a handoff is recorded as the task's report, in Herdr or not", a
 });
 
 test("Stop hook: no report for another turn, nor outside a task's own session", async () => {
-  for (const [message, env] of [["I am done: the proof: none", {}], ["**Done**: it.", {}], ["Done with it.\nProof that it works is missing.", {}],
-    [HANDOFF, { ASTERN_TASK: "" }], [HANDOFF, { ASTERN_RUN: "r-1" }], [HANDOFF, { ASTERN_DEFINING: "t-1" }]])
-    assert.equal((await stop(message, env)).report, null, `${message} ${JSON.stringify(env)}`);
+  const cases = [["I am done: the proof: none", {}], ["**Done**: it.", {}], ["Done with it.\nProof that it works is missing.", {}],
+    [HANDOFF, { ASTERN_TASK: "" }], [HANDOFF, { ASTERN_RUN: "r-1" }], [HANDOFF, { ASTERN_DEFINING: "t-1" }]];
+  await Promise.all(cases.map(async ([message, env]) =>
+    assert.equal((await stop(message, env)).report, null, `${message} ${JSON.stringify(env)}`)));
 });
 
 test("Stop hook: an astern that hangs or has no report neither holds nor fails the turn", async () => {
