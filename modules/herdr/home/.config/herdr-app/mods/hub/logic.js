@@ -489,8 +489,62 @@ export function keepTasks(prev, next) {
 }
 
 // ---- Closing a task: the board concludes it, then background runs prepare and do what needs my yes ----
-const JIRA_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
+export const JIRA_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
 export const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
+
+// ---- Starting a task: its branch and worktree, its brief, its session ----
+export const isRepo = (repo) => /^\w[\w.-]*$/.test(repo);
+
+// `<ticket key or task id>-<title>`: only a-z, 0-9 and "-", so always a branch name git takes.
+export function branchName(task) {
+  const key = JIRA_KEY.test(task.jira ?? "") ? task.jira : task.id;
+  const slug = String(task.title ?? "").normalize("NFKD").replace(/\p{M}/gu, "");
+  return `${key}-${slug}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-+|-+$/g, "");
+}
+
+// The brief ending with `section` (the skill's when-done.md), in place of any older `## When done`. A heading inside a
+// code fence is text.
+export function withWhenDone(brief, section) {
+  const kept = [];
+  let old = false, fence = false;
+  for (const line of String(brief ?? "").split("\n")) {
+    if (!fence && /^#{1,2}\s/.test(line)) old = /^##\s+When done\s*$/i.test(line);
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    if (!old) kept.push(line);
+  }
+  return `${kept.join("\n").trimEnd()}\n\n${section.trim()}\n`;
+}
+
+// Makes the task's worktree, cloning the repo if needed, in a step of its own: the space is only created once this one
+// says the folder is on the branch.
+const TREE = `print -u2 -r -- ${RUN_MARK}
+repo=$1 branch=$2 dir=$HOME/Doctolib/$1
+fail() { print -u2 -r -- "\${1//$'\\n'/ }"; exit 1 }
+[[ $branch != -* && $(git check-ref-format --branch $branch 2>/dev/null) == $branch ]] || fail "Not a branch name: $branch"
+if [[ ! -e $dir/.git ]]; then
+  out=$(wt-clone git@github.com:doctolib/$repo.git $dir 2>&1) || { rmdir $dir 2>/dev/null; fail "Not cloned: $out" }
+fi
+cd $dir || fail "No folder $dir"
+git fetch -q origin $branch 2>/dev/null
+p=$(wt switch $branch --no-cd -x pwd 2>/dev/null) || p=$(wt switch --create $branch --no-cd -x pwd 2>&1) || fail "No worktree: $p"
+p=\${p##*$'\\n'}
+[[ -d $p && $(git -C $p branch --show-current 2>/dev/null) == $branch ]] || fail "No worktree on $branch: $p"
+print -r -- "HUB-TREE $p"`;
+export const treeArgs = (repo, branch) => ["-lic", TREE, "zsh", repo, branch];
+export const treeOf = (stdout) => stdout.match(/^HUB-TREE (\/.*)$/m)?.[1];
+
+// The argv of the task's space: the session under `astern exec`, so that its cost counts, the brief its last argument.
+// `command` is the start_claude setting, split on spaces and never read as shell text.
+const SESSION = `id=$1 a=(\${=2}) brief=$3
+(( $#a )) || a=(claude)
+[[ $brief == -* ]] && brief=$'\\n'$brief
+w=(); (( $+commands[fnox] )) && w=(fnox exec --)
+exec astern exec $id -- $w $a $brief`;
+export const sessionArgv = (id, command, brief) => (taskId(id) ? ["zsh", "-lic", SESSION, "zsh", id, command, brief] : null);
+
+export const startTicketPrompt = (key, tools) => `Move the Jira ticket ${key} to In Progress ("En cours"): cloudId doctolib.atlassian.net, transition id 31. No comment, nothing else. A ticket already in that status counts as moved.
+${only(tools)}
+${lastLine("the ticket is in progress")}`;
 
 // { key } when closing the task's own ticket may be asked (or done), else { why }, "" without a ticket.
 export function ticketToClose(task, open, prs) {
@@ -504,8 +558,12 @@ export function ticketToClose(task, open, prs) {
 }
 
 export const closeQuestion = (key) => `Close ${key}?`;
-// The key alone proves nothing: an agent may ask under it. Only the board's own words are consent to close.
-export const isCloseQuestion = (d, key) => d.question === closeQuestion(key) && !d.multi && !d.body && d.options.join() === "yes,no";
+// Only Done's transition is in reach of the run, so a drop's question says what a yes does.
+export const dropQuestion = (key) => `The task was dropped. Move ${key} to Done?`;
+// The key alone proves nothing: an agent may ask under it. Only the board's own words, those of how the task was
+// closed, are consent to close.
+export const isCloseQuestion = (d, key, status = "concluded") => d.question === (status === "dropped" ? dropQuestion : closeQuestion)(key)
+  && !d.multi && !d.body && d.options.join() === "yes,no";
 
 // astern records who answered without proving it. An agent's answer starts nothing.
 export const byAgent = (d) => String(d.closed_by ?? "").startsWith("claude:");

@@ -4,7 +4,7 @@ import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
 import { theme, run, notify, shared, terminals, readTextFile } from "herdr";
 import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, swapDraft, QUEUE_KINDS } from "./logic.js";
 import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, hasBrief, answerRepo,
-  answerDecision, withdrawDecision, learnLesson, closeTask, closeWarning, runAgain, forget } from "./data.js";
+  answerDecision, withdrawDecision, learnLesson, closeTask, closeWarning, runAgain, forget, startTask, dropTask, isStarting } from "./data.js";
 import { chip, button, link, tint, GLYPH, heading } from "./ui.js";
 
 const STATUS = { captured: ["Captured", "muted"], ready: ["Ready", "accent"], in_progress: ["In progress", "working"],
@@ -46,6 +46,8 @@ export const pages = {
       this.addInput.set_value("");
       addTask(text).then((added) => added || this.addInput.set_value(text));
     });
+    // Why the card whose Drop is armed is dropped.
+    this.reasonInput = InputState.new({ placeholder: "Why? (optional)" });
     // The free answer of the unfolded question, and what is ticked on the several-choice ones.
     this.answerInput = InputState.new({ placeholder: "Type an answer… (Enter)" });
     this.drafts = {};
@@ -280,17 +282,18 @@ export const pages = {
       const armed = this.armed === x.id;
       const prs = col === "done" ? [] : prsOf(x, d);
       const again = defineLabel(x, d.old);
-      const action = col === "done" || x.definition === "running" || x.definition === "failed" ? null
+      const starting = x.status === "ready" && isStarting(x.id);
+      const action = col === "done" || starting || x.definition === "running" || x.definition === "failed" ? null
         : agent ? button(`open-${x.id}`, "Open", () => focusAgent(agent.address))
-        : x.status === "ready" ? button(`start-${x.id}`, "Start", () => hub(`/hub start ${x.id}`), { primary: true })
+        : x.status === "ready" ? button(`start-${x.id}`, "Start", (cx) => { cx.spawn(async (cx) => { await startTask(x.id); cx.notify(); }); cx.notify(); }, { primary: true })
         : x.status === "captured" ? button(`spec-${x.id}`, "Spec", () => hub(`Spec ${x.id} with the hub skill`))
         : x.status === "on_hold" ? button(`resume-${x.id}`, "Resume", () => hub(`/hub resume ${x.id}`))
         : null;
       // Finish (started) or drop (not started): first click arms, second runs it.
-      const close = col === "done" ? null : started(x) ? this.doneButton(x) : button(`close-${x.id}`, armed ? "Confirm drop" : "Drop", (cx) => {
-        if (!armed) { this.armed = x.id; cx.notify(); return; }
+      const close = col === "done" || starting ? null : started(x) ? this.doneButton(x) : button(`close-${x.id}`, armed ? "Confirm drop" : "Drop", (cx) => {
+        if (!armed) { this.armed = x.id; this.reasonInput.set_value(""); cx.notify(); return; }
         this.armed = null;
-        hub(`/hub drop ${x.id}`);
+        dropTask(x, this.reasonInput.value());
       }, { danger: armed });
       return v_flex().id(`card-${x.id}`).gap(6).p(10).rounded(8).bg(t.surface).border_1()
         .border_color(agent?.status === "blocked" ? t.blocked : t.border).hover((s) => s.border_color(t.input))
@@ -301,6 +304,8 @@ export const pages = {
           .when(x.cost_usd != null, (el) => el.child(div().text_size(11).text_color(t.dim).child(costText(x.cost_usd))))
           .when(Boolean(agent), (el) => el.child(div().text_size(12).text_color(t[agent.status] ?? t.dim).child(GLYPH[agent.status] ?? "○"))))
         .child(div().text_size(12.5).text_color(col === "done" ? t.dim : t.foreground).child(x.title))
+        .when(starting, (el) => el.child(div().text_size(11).text_color(t.working).child("starting…")))
+        .when(armed && Boolean(close) && !started(x), (el) => el.child(Input.new(this.reasonInput).h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12)))
         .when(x.definition === "running", (el) => el.child(div().text_size(11).text_color(t.working).child("defining…")))
         .when(x.definition === "failed", (el) => el.child(div().text_size(11).text_color(t.blocked).child("definition failed")))
         .when(x.definition === "done", (el) => el

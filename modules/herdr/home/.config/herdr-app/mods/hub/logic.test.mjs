@@ -716,3 +716,129 @@ test("activity: a recorded lesson, and its removal", async () => {
   const rows = activity([e(1, "learned", { lesson: "l-001", text: "a\nb" }), e(2, "unlearned", { lesson: "l-001" })]);
   assert.deepEqual(rows.map((r) => [r.type, r.title, r.detail]), [["lesson", "Lesson removed", "a b"], ["lesson", "a b", ""]]);
 });
+
+test("start: a branch name by rule, always one git takes", async () => {
+  const { branchName } = await import("./logic.js");
+  const { execFileSync } = await import("node:child_process");
+  const names = [
+    [{ id: "t-3", jira: "AB-12", title: "Éviter l'accès à l'API ✨ (v2)" }, "ab-12-eviter-l-acces-a-l-api-v2"],
+    [{ id: "t-3", title: "🔥🔥" }, "t-3"],
+    [{ id: "t-3", title: "" }, "t-3"],
+    [{ id: "t-3", title: "--force; rm -rf ~ $(x)" }, "t-3-force-rm-rf-x"],
+    [{ id: "t-3", jira: "-b x", title: "a..b.lock" }, "t-3-a-b-lock"],
+  ];
+  for (const [task, name] of names) assert.equal(branchName(task), name);
+  const long = branchName({ id: "t-3", title: `${"word ".repeat(40)}` });
+  assert.ok(long.length <= 60 && !long.endsWith("-"), long);
+  for (const name of [...names.map((n) => n[1]), long]) execFileSync("git", ["check-ref-format", "--branch", name]);
+});
+
+test("start: the brief ends with one `## When done`, older ones replaced, the rest kept", async () => {
+  const { withWhenDone } = await import("./logic.js");
+  const fs = await import("node:fs");
+  const skill = fs.readFileSync(new URL("../../../../../../agents/skills/hub/when-done.md", import.meta.url), "utf8");
+  assert.match(skill, /^## When done\n[\s\S]*<id>/);
+  const section = "## When done\nNew.";
+  assert.equal(withWhenDone("## Goal\nx\n", section), "## Goal\nx\n\n## When done\nNew.\n");
+  const old = "## Goal\nx\n\n## When done\nEdit tasks.yaml.\n### More\ny\n\n## Story context\nz";
+  assert.equal(withWhenDone(old, section), "## Goal\nx\n\n## Story context\nz\n\n## When done\nNew.\n");
+  const fenced = "## Goal\n```\n## When done\nan example\n```\nafter";
+  assert.equal(withWhenDone(fenced, section), `${fenced}\n\n${section}\n`);
+  assert.equal(withWhenDone(withWhenDone(old, section), section), withWhenDone(old, section));
+});
+
+// Runs a login shell's script for real: HOME is a temporary folder whose .zshrc stubs the commands.
+async function login(args, zshrc, check) {
+  const { spawnSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const home = fs.mkdtempSync(`${tmpdir()}/hub-start-test-`);
+  try {
+    fs.writeFileSync(`${home}/.zshrc`, zshrc);
+    const r = spawnSync("zsh", args, { encoding: "utf8", cwd: home, env: { HOME: home, ZDOTDIR: home, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1" } });
+    await check(r, home, (f) => (fs.existsSync(`${home}/${f}`) ? fs.readFileSync(`${home}/${f}`, "utf8") : null));
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+// `wt-clone` makes a repository on main; `wt switch` a worktree, only with --create for a branch nowhere yet.
+const WT = `wt-clone() { print -r -- "$1" >>$HOME/cloned; git init -q -b main $2 && git -C $2 -c user.name=t -c user.email=t@t commit -q --allow-empty -m x }
+wt() {
+  local b=$2 create
+  [[ $2 == --create ]] && b=$3 create=-b
+  local d=$HOME/trees/\${b//\\//-}
+  [[ -d $d ]] || git worktree add -q \${=create:+-b $b} $d \${\${create:+HEAD}:-$b} >&2 || return 1
+  print -r -- $d
+}`;
+
+test("start: the repo is cloned when missing, the worktree made or reused, and reported only when on the branch", async () => {
+  const { treeArgs, treeOf } = await import("./logic.js");
+  await login(treeArgs("web", "feat/x"), WT, async (r, home, read) => {
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(treeOf(r.stdout), `${home}/trees/feat-x`);
+    assert.equal(read("cloned"), "git@github.com:doctolib/web.git\n");
+    // Again: cloned and made already.
+    const { spawnSync } = await import("node:child_process");
+    const again = spawnSync("zsh", treeArgs("web", "feat/x"), { encoding: "utf8", env: { HOME: home, ZDOTDIR: home, PATH: process.env.PATH } });
+    assert.equal(treeOf(again.stdout), `${home}/trees/feat-x`, again.stderr);
+    assert.equal(read("cloned").split("\n").length, 2);
+  });
+});
+
+test("start: a branch git refuses, a failed clone or a failed switch report no worktree", async () => {
+  const { treeArgs, treeOf, errorLine } = await import("./logic.js");
+  for (const [branch, zshrc, said] of [
+    ["-b", WT, /Not a branch name/],
+    ["a..b", WT, /Not a branch name/],
+    ["$(touch pwned)", WT, /Not a branch name/],
+    ["@{-1}", WT, /Not a branch name/],
+    ["x", "wt-clone() { print -u2 'no access'; return 1 }", /Not cloned: no access/],
+    ["x", `${WT}\nwt() { print -u2 'locked'; return 1 }`, /No worktree: locked/],
+    ["x", `${WT}\nwt() { print -r -- $HOME }`, /No worktree on x/],
+  ]) await login(treeArgs("web", branch), zshrc, (r, home, read) => {
+    assert.notEqual(r.status, 0, branch);
+    assert.equal(treeOf(r.stdout), undefined);
+    assert.match(errorLine({ stderr: r.stderr, code: r.status }), said);
+    assert.equal(read("pwned"), null);
+  });
+});
+
+test("start: a failed clone leaves no empty folder, which would pass for a repo; one with files stays", async () => {
+  const { treeArgs } = await import("./logic.js");
+  const { existsSync } = await import("node:fs");
+  for (const [more, left] of [["", false], ["touch $2/notes;", true]])
+    await login(treeArgs("web", "x"), `wt-clone() { mkdir -p $2; ${more} print -u2 'no access'; return 1 }`, (r, home) => {
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, /Not cloned: no access/);
+      assert.equal(existsSync(`${home}/Doctolib/web`), left);
+    });
+});
+
+test("start: the session runs under astern exec, the command split on spaces, the brief one last argument", async () => {
+  const { sessionArgv } = await import("./logic.js");
+  const stubs = `astern() { print -rl -- "$@" >$HOME/argv }\npath=()`;
+  const brief = "do `x`; $(touch pwned) 'y'\n\n## When done";
+  for (const [command, given, argv] of [
+    ["", brief, ["exec", "t-1", "--", "claude", brief]],
+    ["codex --model  o", "- a list", ["exec", "t-1", "--", "codex", "--model", "o", "\n- a list"]],
+  ]) await login(sessionArgv("t-1", command, given).slice(1), stubs, (r, home, read) => {
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(read("argv"), `${argv.join("\n")}\n`);
+    assert.equal(read("pwned"), null);
+  });
+  // With fnox: the agent runs under it.
+  await login(sessionArgv("t-1", "claude", "b").slice(1), `${stubs}\nhash fnox=/bin/true`, (r, home, read) => {
+    assert.equal(read("argv"), "exec\nt-1\n--\nfnox\nexec\n--\nclaude\nb\n", r.stderr);
+  });
+  assert.equal(sessionArgv("--help", "", "b"), null);
+});
+
+test("drop: its question says what a yes does, and counts only for a dropped task", async () => {
+  const { closeQuestion, dropQuestion, isCloseQuestion } = await import("./logic.js");
+  const d = { question: dropQuestion("AB-1"), options: ["yes", "no"], multi: false, body: "" };
+  assert.match(d.question, /dropped.*AB-1.*Done/);
+  assert.ok(isCloseQuestion(d, "AB-1", "dropped"));
+  assert.ok(!isCloseQuestion(d, "AB-1", "concluded"));
+  assert.ok(!isCloseQuestion({ ...d, question: closeQuestion("AB-1") }, "AB-1", "dropped"));
+});

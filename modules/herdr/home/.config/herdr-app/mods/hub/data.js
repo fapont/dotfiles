@@ -4,7 +4,8 @@ import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, n
 import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, isOwned, keepTasks, foldersOf, NO_REPO,
   PR_URL, ticketToClose, closeQuestion, isCloseQuestion, actionsDue, followupState, doneWarning, mcpTools, KEEP_TOOLS,
   byAgent, chosen, wantsAction, keepPrompt, ticketPrompt, runArgs, closeArgs, routineArgs, isRoutineRun,
-  keepOptions, KEEP_QUESTION, MAX_OPTIONS } from "./logic.js";
+  keepOptions, KEEP_QUESTION, MAX_OPTIONS, oneLine, JIRA_KEY, dropQuestion, isRepo, branchName, withWhenDone, treeArgs, treeOf,
+  sessionArgv, startTicketPrompt } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
@@ -226,7 +227,117 @@ export async function moveReady(id, { start = false } = {}) {
   const r = await astern("move", id, "ready");
   if (r.code !== 0) return failed(`${id} not moved`, r);
   await reloadTasks();
-  if (start) hub(`/hub start ${id}`);
+  if (start) await startTask(id);
+}
+
+// ---- Starting and dropping a task (README, "Starting a task") ----
+const STARTED = "started from the board";
+// Longer than a start can take (its clone is cut at 10 minutes): past it, the app quit on the way.
+const START_LOST_MS = 15 * 60_000;
+export const isStarting = (id) => followups().some((f) => f.task === id && f.name === "start" && f.state !== "failed");
+
+const must = async (running) => {
+  const r = await running;
+  if (r.code !== 0) throw new Error(errorLine(r));
+  return r;
+};
+
+// The task read afresh, or null when it is not `ready` any more.
+async function readyTask(f) {
+  const shown = await json("astern", ["show", f.task, "--json"]);
+  const task = { ...fromAstern(shown), links: shown.links ?? [] };
+  if (task.status !== "ready") {
+    forget(f);
+    notify({ title: `${f.task} not started`, body: `It is ${task.status}, not ready.`, level: "warning" });
+    return null;
+  }
+  if (!task.brief?.trim()) throw new Error("It has no brief.");
+  return task;
+}
+
+// Where a session with no repo runs: Claude Code asks to trust my home at each session, any other folder once.
+async function workFolder() {
+  const dir = `${home()}/.hub/work`;
+  await must(sh("mkdir", ["-p", dir]));
+  return dir;
+}
+
+// Space, links and status: all three or none.
+async function openSpace(task, { folder, brief, branch }) {
+  const argv = sessionArgv(task.id, await setting("start_claude"), brief);
+  const made = await must(sh("herdr-app", ["do", "space.new", JSON.stringify({ name: `${task.id} ${oneLine(task.title)}`, folder, argv, focus: false })]));
+  const { space } = JSON.parse(made.stdout);
+  if (!space) throw new Error("space.new gave no space");
+  const old = task.links.filter((l) => l.kind === "session" && l.value.startsWith("herdr:")).map((l) => `session:${l.value}`);
+  const added = [`session:herdr:${space}`, ...(branch && !task.branch ? [`branch:${branch}`] : [])];
+  const links = (flag, values) => values.flatMap((v) => [flag, v]);
+  let linked = false;
+  try {
+    await must(astern("update", task.id, ...links("--link", added), ...links("--unlink", old)));
+    linked = true;
+    await must(astern("move", task.id, "in_progress"));
+  } catch (e) {
+    const left = [];
+    if (linked && (await astern("update", task.id, ...links("--unlink", added), ...links("--link", old))).code !== 0) left.push(`${added.join(" ")} still linked`);
+    const closed = await sh("herdr-app", ["do", "space.close", JSON.stringify({ id: space, confirmed: true })]).catch(() => null);
+    if (closed?.code !== 0) left.push(`space ${space} still open`);
+    throw new Error([e.message, ...left].join("; "));
+  }
+}
+
+// The board's Start, with no agent in between. A failure leaves the task `ready` and a row in the Queue to run again.
+export async function startTask(id) {
+  // An astern too old for the board to do it: the hub session, as before.
+  if (data()?.old) return hub(`/hub start ${id}`);
+  // Set before anything is awaited: a second click finds it.
+  if (isStarting(id)) return;
+  const f = follow({ task: id, name: "start", why: STARTED });
+  let jira;
+  try {
+    await freshBins();
+    let task = await readyTask(f);
+    if (!task) return;
+    const [repo] = task.repos;
+    let folder, branch;
+    if (repo) {
+      if (!isRepo(repo)) throw new Error(`Not a folder of ~/Doctolib: ${repo}`);
+      branch = task.branch ?? branchName(task);
+      const r = await must(sh("zsh", treeArgs(repo, branch), { cwd: home(), timeout: 600_000 }));
+      folder = treeOf(r.stdout);
+      if (!folder) throw new Error("The worktree was not reported.");
+      // A clone takes minutes: the task may have moved on.
+      if (!(task = await readyTask(f))) return;
+    } else folder = await workFolder();
+    const section = await readTextFile(`${home()}/.agents/skills/hub/when-done.md`).catch(() => null);
+    if (!section?.trim()) throw new Error("The hub skill's when-done.md is not there: mise run skills.");
+    const brief = withWhenDone(task.brief, section.replaceAll("<id>", id));
+    if (brief.trim() !== task.brief.trim())
+      await must(sh("zsh", ["-fc", 'print -rn -- "$3" | $1 update $2 --brief-file -', "zsh", bin("astern"), id, brief]));
+    await openSpace(task, { folder, brief, branch });
+    jira = task.jira;
+    forget(f);
+  } catch (e) {
+    const summary = String(e.message ?? e).slice(0, 200);
+    patch(f, { state: "failed", summary });
+    return notify({ title: `${id} not started`, body: summary, level: "error" });
+  }
+  await reloadTasks();
+  if (JIRA_KEY.test(jira ?? "")) await startRun({ task: id, name: "start-ticket", why: STARTED });
+}
+
+// The board's Drop: dropped at once, then the ticket asked as after Done.
+export async function dropTask(t, reason = "") {
+  if (data()?.old) return hub(`/hub drop ${t.id}`);
+  const why = oneLine(reason);
+  setUnasked((l) => [...l.filter((x) => x !== t.id), t.id]);
+  const moved = await astern("move", t.id, "dropped", ...(why ? [`--reason=${why}`] : []));
+  if (moved.code !== 0) {
+    setUnasked((l) => l.filter((x) => x !== t.id));
+    return failed(`${t.id} not dropped`, moved);
+  }
+  followups().filter((f) => f.task === t.id && f.name === "start").forEach(forget);
+  await loadTasks();
+  await settleAsks();
 }
 
 export function editBrief(id) {
@@ -419,7 +530,7 @@ async function checkTicket(id) {
   const task = fromAstern(shown);
   const prs = gh.data.search.nodes.map((p) => ({ title: p.title, url: p.url, branch: p.headRefName }));
   if (task.jira) prs.push(...await linkedOpenPrs(task.prLinks, prs));
-  return ticketToClose(task, open.map(fromAstern), prs);
+  return { ...ticketToClose(task, open.map(fromAstern), prs), status: task.status };
 }
 
 // Closed tasks whose ticket question is still to be asked: GitHub or astern did not answer, or the app quit.
@@ -441,15 +552,14 @@ async function askTicket(id) {
   const settled = () => setUnasked((l) => l.filter((x) => x !== id));
   try {
     const { status } = await json("astern", ["show", id, "--json"]);
-    if (status === "dropped") return settled();
     // Not closed yet, or no longer: kept for when it is.
-    if (status !== "concluded") return;
+    if (status !== "concluded" && status !== "dropped") return;
     const { key, why } = await checkTicket(id);
     if (!key) {
       settled();
       return why && notify({ title: `${id}: ticket left open`, body: why });
     }
-    const r = await astern("ask", id, closeQuestion(key), "--key", "close-ticket", "--option=yes", "--option=no", "--json");
+    const r = await astern("ask", id, (status === "dropped" ? dropQuestion : closeQuestion)(key), "--key", "close-ticket", "--option=yes", "--option=no", "--json");
     if (r.code !== 0) return failed(`${id}: ${key} not asked`, r);
     settled();
     if (JSON.parse(r.stdout).differs) notify({ title: `${id}: ${key} not asked`, body: "Another question already waits under close-ticket.", level: "warning" });
@@ -476,7 +586,7 @@ const follow = (f) => {
 };
 
 // Starts a run in a terminal of its own, with no space, and follows it (pollFollowups). `f`: { task, name, why, … }.
-// Whatever asked for it is checked again here: the task still closed, the answer still a person's.
+// Whatever asked for it is checked again here: the task still closed (or started), the answer still a person's.
 async function startRun(f) {
   f = follow(f);
   const fail = (summary) => patch(f, { state: "failed", summary });
@@ -485,9 +595,12 @@ async function startRun(f) {
     notify({ title, body, level: "warning" });
   };
   try {
-    if ((await json("astern", ["show", f.task, "--json"])).status !== "concluded") return drop(`${f.task}: ${f.name} not run`, "The task is not closed.");
+    const shown = await json("astern", ["show", f.task, "--json"]);
+    const starting = f.name === "start-ticket";
+    const wanted = starting ? ["in_progress"] : f.name === "close-ticket" ? ["concluded", "dropped"] : ["concluded"];
+    if (!wanted.includes(shown.status)) return drop(`${f.task}: ${f.name} not run`, starting ? "The task is not in progress." : "The task is not closed.");
     let d;
-    if (f.name !== "close") {
+    if (f.name !== "close" && !starting) {
       d = (await json("astern", ["decisions", f.task, "--json"])).find((x) => x.id === f.why);
       if (!d || !wantsAction(d)) return drop(`${f.task}: ${f.name} not run`, "Its question is no longer answered so.");
       if (byAgent(d)) return drop(`${f.task}: ${f.name} not run`, "Answered by an agent: only your own answer counts.");
@@ -505,9 +618,15 @@ async function startRun(f) {
         const project = await setting("keep_project");
         if (!project) return fail("Set keep_project in ~/.hub/state.yaml: the knowledge base project the lessons go to.");
         prompt = keepPrompt(f.task, lessons, tools, project);
+      } else if (starting) {
+        const key = fromAstern(shown).jira;
+        if (!JIRA_KEY.test(key ?? "")) return drop(`${f.task}: ticket not moved`, "The task has no ticket.");
+        tools = mcpTools(await setting("close_ticket_tool"));
+        if (tools.length !== 1) return fail(`Set close_ticket_tool in ~/.hub/state.yaml, or move ${key} to "En cours" yourself.`);
+        prompt = startTicketPrompt(key, tools);
       } else {
-        const { key, why } = await checkTicket(f.task);
-        if (!key || !isCloseQuestion(d, key)) return drop(`${f.task}: ticket not closed`, why || "The answered question is not the board's.");
+        const { key, why, status } = await checkTicket(f.task);
+        if (!key || !isCloseQuestion(d, key, status)) return drop(`${f.task}: ticket not closed`, why || "The answered question is not the board's.");
         tools = mcpTools(await setting("close_ticket_tool"));
         if (tools.length !== 1) return fail(`Set close_ticket_tool in ~/.hub/state.yaml, or close ${key} yourself.`);
         prompt = ticketPrompt(key, tools);
@@ -548,6 +667,7 @@ export async function settleDecisions() {
 }
 
 export async function runAgain(f) {
+  if (f.name === "start") return startTask(f.task);
   // The ticket question kept back by a link that could not be read.
   if (f.name === "ticket") {
     forget(f);
@@ -575,6 +695,11 @@ export async function pollFollowups() {
   if (running) setShared("hub.running", running.filter((r) => !isRoutineRun(r)).length);
   let ended = false;
   for (const f of followups().filter((x) => x.state !== "failed" && !x.pending)) {
+    // A start is no `astern run`.
+    if (f.name === "start") {
+      if (Date.now() - f.at > START_LOST_MS) patch(f, { state: "failed", summary: "Interrupted." });
+      continue;
+    }
     const runs = await json("astern", ["runs", f.task, "--json"]).catch(() => null);
     if (!runs) continue;
     const { state, summary } = followupState(f, runs, Date.now());

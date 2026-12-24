@@ -111,3 +111,37 @@ test("lessons' row: says what is left out; a typed lesson comes ticked, ticks st
   // Then
   assert.deepEqual([refused, view.lessonInput.value(), [...view.picks["keep-t-1"]]], ["long", "", ["b", "mine"]]);
 });
+
+test("cards: Start and Drop run astern, not the hub session; Drop takes a second click and the typed reason", async () => {
+  // Given
+  const task = { id: "t-1", title: "x", status: "ready", repos: [], links: [], brief: "b" };
+  const w = world(task);
+  Object.assign(w, { agents: () => [], terminals: () => [], spaces: () => [], panes: () => [], readTextFile: async () => "## When done\nx" });
+  w.store["hub.data"] = { tasks: [{ id: "t-1", title: "x", status: "ready", repos: [], refs: [] }], done: [], mine: [], merged: [] };
+  const exec = w.exec;
+  const spaces = [];
+  w.exec = async (cmd, args) => {
+    if (cmd === "herdr-app") return spaces.push(args), ok({ space: "sp1" });
+    return exec(cmd, args);
+  };
+  const view = Object.create(pages);
+  view.initPages();
+  const work = [];
+  const cx = { stop_propagation() {}, notify() {}, spawn: (f) => work.push(f(cx)) };
+  const find = (e, label) => (e?.click && e.held?.includes(label) ? e : (e?.held ?? []).map((c) => find(c, label)).find(Boolean));
+  const click = (label) => find(view.renderTasks(), label).click(null, cx);
+  // When
+  click("Drop");
+  view.reasonInput.set_value("not needed");
+  const armed = w.calls.length;
+  click("Confirm drop");
+  await new Promise((r) => setTimeout(r, 20));
+  const dropped = w.calls.filter((a) => a[0] === "move");
+  w.calls.length = 0;
+  click("Start");
+  await Promise.all(work);
+  // Then
+  assert.deepEqual([armed, dropped], [0, [["move", "t-1", "dropped", "--reason=not needed"]]]);
+  assert.equal(spaces[0][1], "space.new");
+  assert.ok(w.calls.some((a) => a[0] === "move" && a[2] === "in_progress"));
+});

@@ -41,9 +41,9 @@ Fields of a task:
 - Links: `jira` is the task's own ticket, one at most (transitions and "one ticket = one task" apply to it only). `jira_linked` = other keys this task carries (tickets it created while running, e.g. a staging and a prod split): their PRs belong to it. A sub-ticket triaged on its own still gets its own task. `branch`: the task's branch, one. `session:herdr:sp…`: its Herdr app space once started, one (`w…` = legacy herdr TUI).
 - `parent` = the Jira parent of a ticket (the `parent` field of the Jira result). A sub-ticket is never merged into its parent's task. The brief of a task with a `parent` carries a `## Story context` block: the parent's key, title and description summary, and its sibling tasks (id, Jira key, title, status, PRs).
 
-`~/.hub/` (never in the dotfiles repo; `mkdir -p ~/.hub && chmod 700 ~/.hub`) keeps what is not a task: `state.yaml` (`last_triage` ISO and `last_triage_ts` epoch: Slack cutoff for /hub triage; the mod's `define_claude`, `agent`, `close_ticket_tool`, `keep_project`, `keep_tools`: see its README; changing one key keeps the others) and the mod's `routines.yaml`. A routine that reads `~/.hub/tasks.yaml` must call `astern list --all --json` instead, and allow `Bash(astern list *)`.
+`~/.hub/` (never in the dotfiles repo; `mkdir -p ~/.hub && chmod 700 ~/.hub`) keeps what is not a task: `state.yaml` (`last_triage` ISO and `last_triage_ts` epoch: Slack cutoff for /hub triage; the mod's `define_claude`, `start_claude`, `agent`, `close_ticket_tool`, `keep_project`, `keep_tools`: see its README; changing one key keeps the others) and the mod's `routines.yaml`. A routine that reads `~/.hub/tasks.yaml` must call `astern list --all --json` instead, and allow `Bash(astern list *)`.
 
-The Herdr app's `hub` layout draws the tasks, the agents and the PRs live (mod `modules/herdr/home/.config/herdr-app/mods/hub`, whose buttons send `/hub …` to the Claude of the space named `hub`; its add field runs `astern add` and `astern define` itself, with no `/hub add`, and its Done button closes the task with no `/hub done`). Its routines for a task's pull request are that task's runs (`astern log <id>`, `$HUB_TASK_ID`).
+The Herdr app's `hub` layout draws the tasks, the agents and the PRs live (mod `modules/herdr/home/.config/herdr-app/mods/hub`, whose buttons send `/hub …` to the Claude of the space named `hub`; its add field runs `astern add` and `astern define` itself, with no `/hub add`, and its Start, Drop and Done buttons start, drop and close the task with no `/hub` command). Its routines for a task's pull request are that task's runs (`astern log <id>`, `$HUB_TASK_ID`).
 
 Tasks store references, not copies: Jira status, PRs and agent state are always read live. Briefs summarize; never copy secrets, tokens or patient data into astern or `~/.hub`.
 
@@ -97,14 +97,7 @@ Never transition Jira tickets or remove Slack saved items during triage; tell me
 
 ## `/hub start <id>`
 
-1. Need `status: ready` and a brief. No repo → ask (none is fine for a task with no code). A repo and no `branch` link → pick one as in triage. If the task has a `parent`, refresh the brief's `## Story context` block first (parent title/description from Jira, sibling tasks from `astern list --all --json` and their PRs from the PR search), replacing the old block. The brief ends with this `## When done` section: add it, or replace an older one (an imported brief still says to edit `tasks.yaml`), writing the task's id for `<id>`:
-   ```markdown
-   ## When done
-   Open PRs as drafts, and link each to this task: `astern update <id> --link pr:<PR URL>`.
-   Once the acceptance criteria are met, CI is green and you reviewed your own diff,
-   mark each PR ready for review (`gh pr ready <number>`): the hub board moves the task to Review by itself.
-   Never merge, and never mark a PR ready while CI fails or questions in this brief are still open: ask me.
-   ```
+1. Need `status: ready` and a brief. No repo → ask (none is fine for a task with no code). A repo and no `branch` link → pick one as in triage. If the task has a `parent`, refresh the brief's `## Story context` block first (parent title/description from Jira, sibling tasks from `astern list --all --json` and their PRs from the PR search), replacing the old block. The brief ends with the `## When done` section of `when-done.md` (this skill's folder; the board's Start reads it too): add it, or replace an older one (an imported brief still says to edit `tasks.yaml`), writing the task's id for `<id>`.
 2. Create the space with the session in it, in one command (`argv` is not run by a shell: `zsh -lic` loads `wt`, `astern` and `fnox`):
    ```bash
    c=$(cat <<'EOF'
@@ -119,7 +112,7 @@ Never transition Jira tickets or remove Slack saved items during triage; tell me
    `<claude>` = `astern exec <id> -- fnox exec -- claude "$(astern show <id> --json | jq -r .brief)"`
    - repo cloned (`~/Doctolib/<repo>/.git` exists): `git fetch -q origin <branch> 2>/dev/null; cd "$(wt switch <branch> --no-cd -x pwd 2>/dev/null || wt switch --create <branch> --no-cd -x pwd)" && <claude>`. The fetch makes a branch that exists on origin (someone else's PR to review, a task resumed elsewhere) known to `wt`, which then tracks it; only a branch nowhere yet is created. `-x pwd` prints the worktree's path: wt's own cd does not follow in `zsh -lic`, and Claude must start in the worktree (the app's diff panel reads its folder).
    - repo not cloned: `wt-clone git@github.com:doctolib/<repo>.git ~/Doctolib/<repo> && cd "$(wt switch --create <branch> --no-cd -x pwd)" && <claude>`
-   - no repo: `<claude>`
+   - no repo: `mkdir -p ~/.hub/work && cd ~/.hub/work && <claude>` (in `~`, Claude Code asks to trust the folder at each session)
 3. `astern update <id> --link session:herdr:<sp>` (with `--unlink session:herdr:<old>` if it still has one; a task with a repo and no `branch` link gets `--link branch:<branch>` too: without it or a Jira key the board never sees its PRs), then `astern move <id> in_progress`. If the task has a Jira key not already "En cours", always move it to "En cours" (`transitionJiraIssue`, transition id `31`), without asking.
 4. Say how to jump in: `herdr-app do space.select '{"id":"<sp>"}'`.
 
@@ -153,14 +146,14 @@ Park a started task without losing where it was; do every step without asking, u
 ## `/hub resume <id>`
 
 1. Need a task on hold (`.on_hold` in `astern show <id> --json`). Show what it waits on; if the note says how to tell, check it (PR state, Slack thread) and say what you found, but resume anyway: I asked.
-2. If the brief's `## When done` section is not `/hub start`'s (an older one says to edit `tasks.yaml`, or links no PR), replace it. Then start it like `/hub start` step 2 (the command goes in the same quoted heredoc), with these differences: `folder` = the worktree from the note (gone → `/hub start`'s branch step without `--create`), no branch step, and `<claude>` is, after any `cd … &&`:
+2. If the brief's `## When done` section is not `when-done.md`'s (an older one says to edit `tasks.yaml`, or links no PR), replace it. Then start it like `/hub start` step 2 (the command goes in the same quoted heredoc), with these differences: `folder` = the worktree from the note (gone → `/hub start`'s branch step without `--create`), no branch step, and `<claude>` is, after any `cd … &&`:
    `p="$(astern show <id> --json | jq -r '.brief, (.on_hold.note // empty)')" && astern resume <id> && astern exec <id> -- fnox exec -- claude "$p"$'\n\n''This task was on hold: the note above says where it stopped. First check whether what it waited on has happened and tell me, then go on with the next steps.'`
    The command reads the note before it resumes: resuming removes it (if Claude then failed to start, `astern log <id>` still has it, in the `held` event).
 3. `astern update <id> --link session:herdr:<sp>`.
 
 ## `/hub drop <id> [why]`
 
-Abandon a task not started (`ready` or `captured`) that is no longer needed. A started one → say to use `/hub done`.
+Run by me in a session (the board's Drop button drops on its own: the mod's README, "Dropping a task"). Abandon a task not started (`ready` or `captured`) that is no longer needed. A started one → say to use `/hub done`.
 
 1. **Why**: from `[why]`; none given → one line inferred from the brief, said back to me, not asked.
 2. **Jira**: if the task has a key and no other open task shares it, ask me (one AskUserQuestion): "Close KEY as won't do (Recommended)" or "Leave it open". On yes, `getTransitionsForJiraIssue` and take the one to a "Won't do"/"Cancelled"/"Rejected" status, else the Done one (`71`), with a comment in English giving the reason and AI attribution.
