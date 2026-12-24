@@ -100,6 +100,26 @@ test("queue and counters: a session's question, permission and finished turn wai
   assert.equal(queueOf([], () => {}).length, 0);
 });
 
+test("queue: an agent's open question stands for its ask and done rows, counted once and reached by ⌘J", () => {
+  // Given: t2 and t4 asked through astern; t2 is also blocked-free and asking, t4 finished, t3 stuck
+  const session = (id, more) => ({ "claude.session": id, "hub.handoff": "1", ...more });
+  const w = world([term("t2", session("a", { "hub.ask": "❓ which?" }), { report: { state: "done" } }),
+    term("t3", session("b", { "hub.ask": "⛔ no access" }), { report: { state: "done" } }),
+    term("t4", session("c", { "hub.ask": "✓ finished" }), { report: { state: "done" } })]);
+  const decision = (id, author) => ({ id, task: "t-1", task_title: "x", state: "open", author: `claude:${author}`, asked_at: 1 });
+  w.store["hub.data"] = { tasks: [], mine: [], decisions: [decision("d-1", "a"), decision("d-2", "b"), decision("d-3", "c")] };
+  // Then
+  assert.deepEqual(hub.queue().map((x) => [x.kind, x.agent?.address ?? x.asker.address]), [["stuck", "t3"], ["decision", "t2"], ["decision", "t3"], ["decision", "t4"]]);
+  assert.deepEqual([counts().needs, counts().queue], [4, 4]);
+  const walked = [];
+  w.run = (command, args) => command === "terminal.peek" && walked.push(args.terminal);
+  for (let i = 0; i < 4; i++) {
+    new Hub().command("next");
+    w.focused = () => ({ terminal: "t1" });
+  }
+  assert.deepEqual(walked, ["t3", "t2", "t4", "t3"]);
+});
+
 test("session: one made a tab is in a space, so counted once and focused there", () => {
   const w = world([term("t2", {}, { report: { state: "blocked" } })]);
   w.agents = () => [{ address: "t2", status: "blocked", seq: 1, app: "claude-code" }];

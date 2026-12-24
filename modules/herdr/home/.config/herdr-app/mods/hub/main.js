@@ -11,7 +11,7 @@
 import { View } from "gpui-kit";
 import { agents, focused, setShared, shared, setBadge, notify, props, checking, window, nextCommand, layout, run, hc as hcRun } from "herdr";
 import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor, keepTasks, pollEvery, taskOfPr } from "./logic.js";
-import { fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, openSession, cleanSessions, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, settleDecisions, settleAsks, pollFollowups, sh, KEEP_RUNS } from "./data.js";
+import { fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, openSession, cleanSessions, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, settleDecisions, settleAsks, settleAnswers, pollFollowups, sh, KEEP_RUNS } from "./data.js";
 import { CI, REVIEW } from "./ui.js";
 import { side, centerPage, counts, find } from "./side.js";
 import { pages } from "./pages.js";
@@ -39,7 +39,7 @@ class Hub extends View {
     cx.timer.every(REFRESH_MS, (cx) => window()?.visible !== false && this.refresh(cx));
     cx.timer.every(2_000, (cx) => this.readOptions(cx));
     cx.timer.every(DEFINING_MS, (cx) => this.pollDefinitions(cx));
-    cx.timer.every(5_000, (cx) => { this.pollRuns(cx); this.pollFollowups(cx); });
+    cx.timer.every(5_000, (cx) => { this.pollRuns(cx); this.pollFollowups(cx); cx.spawn(() => settleAnswers()); });
     cx.timer.every(30_000, () => this.schedule());
     cx.spawn(async (cx) => {
       for (;;) {
@@ -205,8 +205,8 @@ class Hub extends View {
     if (c === "status") return hub("/hub status");
     if (c === "session") return openSession("hub", "", "/hub status");
     if (c === "next") {
-      // The agents in the queue, most urgent first: ⌘J walks it.
-      const list = queue().filter((x) => x.agent).map((x) => x.agent);
+      // The agents in the queue, and those whose question is in it, most urgent first: ⌘J walks it.
+      const list = [...new Map(queue().map((x) => x.agent ?? x.asker).filter(Boolean).map((a) => [a.address, a])).values()];
       const peeked = shared("hub.peeked");
       const at = peeked && peeked.under === focused()?.terminal ? peeked.address : focused()?.terminal;
       const i = list.findIndex((a) => a.address === at);

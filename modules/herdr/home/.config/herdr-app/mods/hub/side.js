@@ -17,9 +17,11 @@ const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}[(]+/u, "").trim();
 export function counts() {
   const d = data();
   const all = allAgents();
+  const waiting = queue(d);
   return {
-    needs: needs().length,
-    queue: queue(d).length,
+    // An agent's question counts by its decision's row, which stands for the agent's own.
+    needs: needs().length + waiting.filter((x) => x.asker).length,
+    queue: waiting.length,
     working: all.filter((a) => a.status === "working").length,
     idle: all.filter((a) => a.status === "idle").length,
     done: all.filter((a) => a.status === "done").length,
