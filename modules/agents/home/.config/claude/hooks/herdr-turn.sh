@@ -5,10 +5,12 @@
 #            else "✓ finished" (no notification: it waits in the hub's Queue). In the app, all it said goes
 #            to ~/.hub/handoffs/<terminal>.md, which the Queue shows.
 #   blocked  a permission prompt or question dialog is up
+# In a task's session (`astern exec`), in Herdr or not, `stop` also records a turn's final report on the task.
 # Two hosts: the Herdr app (herdr-core terminal, $HC_TERMINAL_ID) and the herdr TUI ($HERDR_ENV).
 # ponytail: TUI branch kept while sessions still run there; drop it once everything is in the app.
 if [ -n "$HC_TERMINAL_ID" ]; then host=app
 elif [ "$HERDR_ENV" = 1 ]; then host=tui
+elif [ "$1" = stop ] && [ -n "$ASTERN_TASK" ]; then host=  # outside Herdr: the report only
 else exit 0
 fi
 input=$(cat)
@@ -25,6 +27,16 @@ else
   message=$(printf '%s' "$input" | jq -r '.last_assistant_message // ""')
   [ -n "$message" ] || message=$(tail -n 300 "$(printf '%s' "$input" | jq -r .transcript_path)" |
     jq -rs '[.[] | select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text] | last // ""')
+  # A handoff (AGENTS.md) has a Done and a Proof label, at the start of a line. Sent in the background with no stream
+  # of the hook's: it never holds the turn, and an astern with no `report` changes nothing.
+  has_label() {
+    printf '%s\n' "$message" | grep -qiE "^[[:space:]]*(>[[:space:]]*)*(([-*+]|[0-9]+[.)])[[:space:]]+)?(#+[[:space:]]+)?(\*\*|__)?$1(\*\*|__)?[[:space:]]*(:|—|–|-[[:space:]]|\$)"
+  }
+  if [ -n "$ASTERN_TASK" ] && [ -z "$ASTERN_RUN$ASTERN_DEFINING" ] && has_label Done && has_label Proof; then
+    author=claude:$(printf '%s' "$input" | jq -r .session_id)
+    { printf '%s\n' "$message" | astern report --author="$author"; } </dev/null >/dev/null 2>&1 &
+  fi
+  [ -n "$host" ] || exit 0
   if [ $host = app ]; then
     mkdir -p "$HOME/.hub/handoffs"
     printf '%s\n' "$message" >"$HOME/.hub/handoffs/$term.md"
