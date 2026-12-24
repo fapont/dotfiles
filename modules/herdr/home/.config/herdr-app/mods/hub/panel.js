@@ -4,8 +4,8 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { theme, focused, layout, run, setShared, shared, notify } from "herdr";
-import { ago, prState, commentsMessage, bulletsUnder, isTaskPr, checkSummary, jiraKeys } from "./logic.js";
-import { data, agentOf, taskOfSpace, reviewComments, prChecks, say, hub, prsOf, sh, errorLine, open as openUrl } from "./data.js";
+import { ago, prState, commentsMessage, bulletsUnder, isTaskPr, checkSummary, jiraKeys, errorLine } from "./logic.js";
+import { data, agentOf, taskOfSpace, reviewComments, prChecks, say, hub, prsOf, sh, open as openUrl } from "./data.js";
 import { find } from "./side.js";
 import { button, chip, link, tint, GLYPH, lines, mono } from "./ui.js";
 

@@ -1,25 +1,26 @@
 // Data and actions shared by every hub view. The rail copy (always shown) fetches and shares;
 // the other copies only read shared("hub.data") and the live herdr state.
 import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
-import { isTaskPr, withEvent, fromAstern, latestDone, queueOf } from "./logic.js";
+import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, isOwned, keepTasks, foldersOf, NO_REPO } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
 // The app's programs get a bare PATH: mise's tools are looked up in an interactive zsh
 // (where mise is activated) and shared with every copy as absolute paths. The app keeps them on disk.
 export const bin = (name) => shared("hub.bin")?.[name] ?? name;
-export async function resolveBins() {
+async function resolveBins() {
   const r = await exec("zsh", ["-lic", 'for b in astern yq gh hc git wt; do print -r -- "$b=$(whence -p $b)"; done'], { timeout: 20_000 });
   setShared("hub.bin", Object.fromEntries(r.stdout.split("\n").map((l) => l.split("=")).filter(([k, v]) => k && v)));
 }
 
+// Looked up at each start and again after astern fails: the paths hold a version, which an update leaves behind.
+// Not in `shared`: the app keeps that on disk, so an old lookup would pass for this start's.
+let bins = null;
+export const freshBins = () => (bins ??= resolveBins().catch(() => {}));
+
 export async function sh(cmd, args, opts = {}) {
+  if (cmd === "astern") await freshBins();
   return exec(bin(cmd), args, { timeout: 30_000, ...opts });
-}
-// The first line a failed command said; astern --json says it as { error: { message } }.
-export function errorLine(r) {
-  const line = r.stderr.trim().split("\n")[0];
-  try { return JSON.parse(line).error.message; } catch { return line || String(r.code); }
 }
 async function json(cmd, args) {
   const r = await sh(cmd, args);
@@ -41,14 +42,40 @@ const repoOf = (pr) => pr.repository.nameWithOwner.replace(/^doctolib\//, "");
 const base = (pr) => ({ number: pr.number, title: pr.title, url: pr.url, repo: repoOf(pr), isDraft: pr.isDraft, branch: pr.headRefName,
   updated: Date.parse(pr.updatedAt), add: pr.additions, del: pr.deletions });
 
-// The tasks, from the astern CLI, or { tasks: null } and why when it is missing or fails.
+const OLD_ASTERN = "astern 0.0.4 is needed for definitions and questions: mise bootstrap";
+
+// `list` gives no brief: the ones the board shows are read with `show`, once per change.
+const briefs = new Map();
+async function addBrief(t) {
+  const key = `${t.id}@${t.updated_at}`;
+  if (!briefs.has(key)) {
+    const shown = await json("astern", ["show", t.id, "--json"]).catch(() => null);
+    if (shown) briefs.set(key, shown.brief);
+  }
+  t.brief = briefs.get(key);
+}
+
+// The tasks and their repo questions, from the astern CLI; astern: false and why when it is missing or fails.
 async function fetchTasks() {
-  try { return { tasks: (await json("astern", ["list", "--all", "--json"])).map(fromAstern), notice: null }; } catch (e) {
-    return { tasks: null, notice: `Tasks unavailable (${String(e.message ?? e)}). Is astern installed? mise bootstrap` };
+  const tasksAt = Date.now();
+  try {
+    const [list, asked] = await Promise.all([json("astern", ["list", "--all", "--json"]), sh("astern", ["decisions", "--key", "repo", "--json"])]);
+    await Promise.all(list.filter((t) => t.status === "captured" && t.definition?.state === "done").map(addBrief));
+    const all = list.map(fromAstern);
+    // Exit 2, a usage error: an astern with no `decisions`. Another failure: unknown, so nothing is asked from it.
+    const old = asked.code === 2;
+    return { tasks: all.filter((t) => SHOWN.includes(t.status)), done: latestDone(all),
+      closed: all.filter((t) => !SHOWN.includes(t.status)).map((t) => t.id), decisions: asked.code === 0 ? JSON.parse(asked.stdout) : null,
+      astern: true, old, notice: old ? OLD_ASTERN : null, tasksAt };
+  } catch (e) {
+    bins = null;
+    return { tasks: [], done: [], closed: [], decisions: null, astern: false, old: false, tasksAt,
+      notice: `Tasks unavailable (${String(e.message ?? e)}). Is astern installed? mise bootstrap` };
   }
 }
 
 export async function fetchData() {
+  await freshBins();
   const errors = [];
   const settle = (p, empty) => p.catch((e) => (errors.push(String(e.message ?? e)), empty));
   const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
@@ -59,12 +86,8 @@ export async function fetchData() {
   ]);
   const g = gh?.data;
   const direct = new Set((g?.direct.nodes ?? []).map((pr) => pr.url));
-  const all = hubTasks.tasks ?? [];
   return {
-    tasks: all.filter((t) => SHOWN.includes(t.status)),
-    done: latestDone(all),
-    astern: Boolean(hubTasks.tasks),
-    notice: hubTasks.notice,
+    ...hubTasks,
     mine: (g?.open.nodes ?? []).map((pr) => ({ ...base(pr), ci: pr.commits.nodes[0]?.commit.statusCheckRollup?.state,
       review: pr.reviewDecision ?? undefined, isConflicting: pr.mergeable === "CONFLICTING",
       // Unresolved review threads (people, the review bot): they block the merge until resolved.
@@ -120,7 +143,7 @@ export function changedAt(a) {
 }
 
 // What waits on me (logic.queueOf): agents blocked, stuck, asking or done unseen, and my PRs ready to merge.
-export const queue = (d = data()) => queueOf(agents(), ask, shared("hub.dismissed") ?? {}, d?.mine ?? []);
+export const queue = (d = data()) => queueOf(agents(), ask, shared("hub.dismissed") ?? {}, d?.mine ?? [], d?.tasks ?? [], d?.decisions ?? []);
 // The urgent part: agents blocked on a permission, stuck, or whose turn ended on a question.
 export const needs = () => queue().filter((x) => ["blocked", "stuck", "ask"].includes(x.kind)).map((x) => x.agent);
 // What an agent said when its turn ended, written by the Stop hook (herdr-turn.sh).
@@ -132,6 +155,115 @@ export async function say(terminal, text) {
   if (r.code !== 0) notify({ title: `hub: send to ${terminal} failed`, body: r.stderr.trim(), level: "error" });
 }
 export const press = (terminal, keys) => sh("hc", ["keys", terminal, ...keys]);
+
+// ---- Tasks the board writes itself: added with no agent, then defined in the background (`astern define`). ----
+async function loadTasks() {
+  const t = await fetchTasks();
+  const d = data();
+  if (d) setShared("hub.data", keepTasks(d, { ...d, ...t }));
+  return t;
+}
+export async function reloadTasks() {
+  const t = await loadTasks();
+  await settleRepos();
+  return t;
+}
+
+const failed = (title, r) => notify({ title, body: errorLine(r).slice(0, 200), level: "error" });
+const astern = async (...args) => {
+  const r = await sh("astern", args).catch((e) => ({ code: 127, stderr: String(e.message ?? e) }));
+  if (r.code !== 0) bins = null;
+  return r;
+};
+
+// False when the text was not captured, so that the field gets it back.
+export async function addTask(text) {
+  const r = await astern("add", "--json", "--", text);
+  if (r.code !== 0) {
+    failed("Task not added", r);
+    return false;
+  }
+  const { created, task } = JSON.parse(r.stdout);
+  if (!created) notify({ title: `Already held by ${task.id} (${task.status})`, body: task.title });
+  else if ((await reloadTasks()).old) notify({ title: `${task.id} added`, body: OLD_ASTERN, level: "warning" });
+  else define(task.id);
+  return true;
+}
+
+// `define_claude` of state.yaml; "" without one. A file that is there but cannot be read is said.
+async function defineSetting() {
+  const file = `${home()}/.hub/state.yaml`;
+  const r = await sh("yq", ["-r", '.define_claude // ""', file]).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
+  if (r.code === 0) return r.stdout.trim();
+  if ((await sh("test", ["-e", file]).catch(() => null))?.code === 0)
+    notify({ title: "hub: state.yaml not read, define_claude ignored", body: errorLine(r).slice(0, 200), level: "warning" });
+  return "";
+}
+
+export async function define(id) {
+  const args = defineArgs(id, await defineSetting());
+  if (!args) return;
+  // The agent starts where astern is run from: my home, not wherever the app is.
+  const r = await sh("zsh", args, { cwd: home(), timeout: 60_000 }).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
+  if (r.code !== 0) failed(`${id}: definition not started`, r);
+  await reloadTasks();
+}
+
+// Read when asked: the board's own list has no brief for a task still to define. Unknown counts as one.
+export const hasBrief = (id) => json("astern", ["show", id, "--json"]).then((t) => Boolean(t.brief?.trim()), () => true);
+
+export async function moveReady(id, { start = false } = {}) {
+  const r = await astern("move", id, "ready");
+  if (r.code !== 0) return failed(`${id} not moved`, r);
+  await reloadTasks();
+  if (start) hub(`/hub start ${id}`);
+}
+
+export function editBrief(id) {
+  const args = editArgs(id);
+  if (!args) return;
+  show(null);
+  run("terminal.open", { argv: ["zsh", ...args], place: "tab" });
+}
+
+const repoFolders = async () => foldersOf((await sh("ls", ["-1pL", `${home()}/Doctolib`]).catch(() => null))?.stdout ?? "");
+
+// Answers a task's repo question, only with a folder that exists (or none); the answer is then linked (settleRepos).
+export async function answerRepo(decision, answer, { free = false } = {}) {
+  if (answer !== NO_REPO && !(await repoFolders()).includes(answer)) {
+    notify({ title: "Not a folder of ~/Doctolib", body: answer.slice(0, 100), level: "warning" });
+    return false;
+  }
+  if ((await loadTasks()).closed.includes(decision.task)) {
+    notify({ title: `${decision.task} is closed`, body: "No repo linked.", level: "warning" });
+    await settleRepos();
+    return false;
+  }
+  const r = await astern("answer", decision.id, ...(free ? [`--text=${answer}`] : ["--", answer]));
+  if (r.code !== 0) failed(`${decision.task}: not answered`, r);
+  await reloadTasks();
+  return r.code === 0;
+}
+
+// Asks for a missing repo, links the answer (given here or with `astern answer`) and withdraws a moot question
+// (logic.repoSteps). No agent.
+export async function settleRepos() {
+  const d = data();
+  if (!d?.astern || d.old || !d.decisions || !(d.tasks.some((t) => !t.repos.length || t.repos.some(isOwned)) || d.decisions.some((x) => x.state === "open"))) return;
+  const steps = repoSteps(d.tasks, d.decisions, await repoFolders(), d.closed);
+  let renamed = false;
+  for (const s of steps) {
+    const r = s.withdraw ? await astern("withdraw", s.withdraw)
+      : s.drop ? await astern("update", s.id, ...s.add.map((r) => `--repo=${r}`), ...s.drop.map((r) => `--remove-repo=${r}`))
+      : s.repo ? await astern("update", s.id, "--repo", s.repo)
+      : await astern("ask", s.id, "Which repo is this task in?", "--key", "repo", "--text", ...[...s.options, NO_REPO].map((o) => `--option=${o}`));
+    if (r.code !== 0) failed(s.withdraw ? `${s.withdraw}: not withdrawn` : `${s.id}: repo ${s.drop ? "not corrected" : s.repo ? "not linked" : "not asked"}`, r);
+    else renamed ||= Boolean(s.drop);
+  }
+  if (steps.length) await loadTasks();
+  // A task left with no repo is asked at once.
+  if (renamed) await settleRepos();
+}
 
 // Runs a /hub command in the hub's own Claude: the agent of the space named "hub", started if none.
 export function hub(command) {

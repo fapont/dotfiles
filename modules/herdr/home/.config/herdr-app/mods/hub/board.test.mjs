@@ -1,0 +1,79 @@
+// node --test: the board's buttons and answers, against a fake `herdr` and fake UI modules. No process is started.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+
+const herdr = ["agents", "terminals", "spaces", "panes", "exec", "home", "run", "shared", "setShared", "notify", "readTextFile", "writeTextFile", "theme", "settings"];
+// An element whose every method gives it back, keeping what a click runs and what it holds.
+const EL = `const el = () => new Proxy({ held: [] }, { get: (o, k, me) => (k === "held" || k === "click" ? o[k] : (...a) => {
+  if (k === "on_click") o.click = a[0];
+  if (k === "child") o.held.push(a[0]);
+  return me;
+}) });`;
+const STUBS = { herdr: herdr.map((n) => `export const ${n} = (...a) => globalThis.herdrWorld.${n}?.(...a);`).join("\n"),
+  "gpui-kit": `${EL} export const div = el;`, "gpui-base": `${EL} export const h_flex = el, v_flex = el, InputState = 0, Input = 0, TextView = 0, Popup = 0;` };
+registerHooks({
+  resolve: (s, context, next) => (s in STUBS ? { url: `stub:${s}`, shortCircuit: true } : next(s, context)),
+  load: (url, context, next) => (url.startsWith("stub:") ? { format: "module", source: STUBS[url.slice(5)], shortCircuit: true } : next(url, context)),
+});
+globalThis.herdrWorld = { home: () => "/home/u" }; // read as data.js loads
+const { pages } = await import("./pages.js");
+const { settleRepos } = await import("./data.js");
+
+const ok = (v = "") => ({ code: 0, stdout: typeof v === "string" ? v : JSON.stringify(v), stderr: "" });
+
+// `task` as astern has it; `refused`: what astern answers to `show`.
+function world(task, { showFails = false } = {}) {
+  const w = { store: { "hub.bin": { astern: "astern" } }, calls: [], defined: 0 };
+  Object.assign(w, { home: () => "/home/u", shared: (k) => w.store[k], setShared: (k, v) => (w.store[k] = v), theme: () => ({}), settings: () => ({}) });
+  w.exec = async (cmd, args) => {
+    if (cmd === "zsh" && args[1].includes("astern define")) w.defined++;
+    if (cmd === "ls") return ok("kube/\nweb/\n");
+    if (cmd !== "astern") return ok();
+    if (args[0] === "show") return showFails ? { code: 5, stdout: "", stderr: "daemon unreachable" } : ok(task);
+    if (args[0] === "list") return ok([task]);
+    if (args[0] === "decisions") return ok([]);
+    w.calls.push(args);
+    for (const a of args) {
+      if (a.startsWith("--repo=")) task.repos.push(a.slice(7));
+      if (a.startsWith("--remove-repo=")) task.repos = task.repos.filter((r) => r !== a.slice(14));
+    }
+    return ok();
+  };
+  globalThis.herdrWorld = w;
+  return w;
+}
+
+test("define: a task that has a brief, or whose brief cannot be read, takes a second click", async () => {
+  for (const [why, brief, o, first] of [["no brief", "", {}, 1], ["a brief", "Mine", {}, 0], ["unknown", "", { showFails: true }, 0]]) {
+    // Given
+    const w = world({ id: "t-1", title: "x", status: "captured", repos: [], links: [], brief }, o);
+    const view = Object.create(pages);
+    const work = [];
+    const cx = { stop_propagation() {}, notify() {}, spawn: (f) => work.push(f(cx)) };
+    const click = async () => { view.defineButton({ id: "t-1" }, "Define").click(null, cx); await Promise.all(work); };
+    const settled = () => new Promise((r) => setTimeout(r, 5));
+    // When
+    await click();
+    await settled();
+    const seen = [w.defined, view.defineButton({ id: "t-1" }, "Define").held[0]];
+    if (!first) await click();
+    await settled();
+    // Then
+    assert.deepEqual([...seen, w.defined], [first, first ? "Define" : "Replace the brief?", 1], why);
+  }
+});
+
+test("repo: owner/name from a definition is corrected, and asked at once when it leaves none", async () => {
+  for (const [repos, left, asks] of [[["cli/cli"], [], 1], [["doctolib/kube"], ["kube"], 0], [["web", "cli/cli"], ["web"], 0]]) {
+    // Given
+    const task = { id: "t-1", title: "x", status: "captured", definition: { state: "done" }, repos, links: [] };
+    const w = world(task);
+    w.store["hub.data"] = { astern: true, old: false, decisions: [], closed: [], tasksAt: 0,
+      tasks: [{ id: "t-1", title: "x", status: "captured", definition: "done", repos: [...repos], refs: [] }] };
+    // When
+    await settleRepos();
+    // Then
+    assert.deepEqual([task.repos, w.calls.filter((a) => a[0] === "ask").length], [left, asks], String(repos));
+  }
+});

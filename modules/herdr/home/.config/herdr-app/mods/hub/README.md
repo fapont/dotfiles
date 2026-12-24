@@ -1,7 +1,7 @@
 # Hub — Herdr app mod
 
 The `/hub` cockpit inside the Herdr app: my spaces and agents, my hub tasks, my PRs, and routines that run on their own.
-It reads the tasks from the `astern` CLI (written by the `hub` skill), `~/.hub/routines.yaml` and GitHub (`gh`), and drives terminals through herdr-core (`hc`).
+It reads the tasks from the `astern` CLI (written by the `hub` skill, and by the mod when a task is added from the board), `~/.hub/routines.yaml` and GitHub (`gh`), and drives terminals through herdr-core (`hc`).
 
 Layout: `layouts/hub.json`. Linked into `~/.config/herdr-app` by the `herdr` dotfile group (`modules/herdr/mise.herdr.toml`).
 
@@ -21,8 +21,10 @@ instead of touring the spaces:
 1. **Blocked on a permission** (`✋`)
 2. **Stuck** (`⛔`): the agent's handoff has a `⛔` line saying what blocks it
 3. **Questions** (`?`): its turn ended on a question
-4. **Ready to merge**: my approved, green PRs (Merge, two clicks)
-5. **Finished, not seen yet** (`✓`): Herdr's "done", which turns "idle" once I look at the agent
+4. **Decisions** (`◇`): the repo of a task that has none (below)
+5. **Ready to merge**: my approved, green PRs (Merge, two clicks)
+6. **To review** (`✎`): tasks still captured whose brief is written: **Ready**, **Start** (ready, then `/hub start`), **Edit** (the brief in `$EDITOR`, saved on exit; when it can't be, or the brief changed meanwhile, the tab keeps your text and says where; the tab closes by itself); click to read it
+7. **Finished, not seen yet** (`✓`): Herdr's "done", which turns "idle" once I look at the agent
 
 A row shows the space, the gist (the question, the `⛔` line, else the handoff's **Done** line), and how long it waits;
 click it to unfold the agent's **handoff**: all it said when its turn ended. Open goes to the agent, `✕` drops it until
@@ -40,7 +42,36 @@ Review and Merged come from the PRs; astern has no such status. A warning shows 
 
 - A card moves on with its PRs: all out of draft → Review, all merged → Merged.
 - Per card: its Jira keys (links), its PRs with their state, and the next action — Open (its agent), Start, Spec, Resume, Hold, Done / Drop (click twice), and its cost once measured.
-- Filter field, and a field that adds a task (`/hub add …` in the hub session). Triage and Show done buttons.
+- Filter field, and a field that adds a task (below). Triage and Show done buttons.
+
+## Adding a task
+
+A line, a ticket key, a Slack link or a pull request in the board's field: the mod runs `astern add` itself, so the card
+is in Captured at once. A reference already held says which task holds it, closed or not, and nothing else happens.
+
+Then `astern define <id>` writes its title, brief, repo and branch in the background, any number side by side. The card
+says `defining…`, or `definition failed` with **Try again** (log: `astern show <id> --json`, `.definition.log`). A
+captured card with no definition (never asked, or it could not start) has **Define**. Both write over the
+brief: a task that has one takes a second click (`Replace the brief?`). It runs from `zsh -lic` in `~`, under
+`fnox exec` when there is one, so the agent has my credentials.
+
+A task defined without a repo gets a question (`astern ask --key repo`): the likely folders of `~/Doctolib` (named in
+its title, brief or links, else used by other tasks), `no repo`, or another folder typed in the unfolded row. The mod
+links the answer, from the Queue or from `astern answer`, whatever the task has moved on to. Only the name of a folder
+that exists is taken. A definition that wrote `owner/name` is corrected first: `doctolib/kube` becomes `kube`, another
+owner's is removed, then the question asked if none is left. A question whose task got a repo elsewhere, or was closed, is withdrawn.
+
+The agent is `claude`, or the `define_claude` key of `~/.hub/state.yaml` (astern's `ASTERN_CLAUDE`, split on spaces, so
+no rule with a space in it):
+
+```yaml
+define_claude: claude --model haiku --allowedTools WebFetch mcp__<server>__<read_tool>
+```
+
+Give it read tools only: the tracker's and Slack's get/search ones, named as `/mcp` lists them in a Claude session.
+astern lets the agent write its own task and nothing else, but what my Claude settings allow stays allowed.
+
+It needs astern 0.0.4: an older one still lists and adds, and says so.
 
 ## Right panel (`⌘⌥B`)
 
@@ -123,7 +154,7 @@ Keys (in `~/.config/herdr-app/keys.json`, not in the dotfiles): `⌘⌥1` Queue 
 | `pages.js` | Queue and Tasks pages |
 | `routines.js` | Routines page and reader |
 | `panel.js`, `review.js` | right panel |
-| `data.js` | data from astern, `~/.hub`, GitHub and herdr-core; actions; routine runs and run log |
+| `data.js` | data from astern, `~/.hub`, GitHub and herdr-core; actions (adding, defining, repo answers); routine runs and run log |
 | `logic.js` | pure rules (PR state, schedules, events…), tested by `logic.test.mjs` |
 | `ui.js`, `link.js` | building blocks, link handler |
 

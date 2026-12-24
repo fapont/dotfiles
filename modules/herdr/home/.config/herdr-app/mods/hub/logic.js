@@ -4,7 +4,10 @@
 // PRs (columnOf). The last session link is the current one.
 export function fromAstern(t) {
   const all = (kind) => (t.links ?? []).filter((l) => l.kind === kind).map((l) => l.value);
+  const definition = t.definition?.state;
   return { id: t.id, title: t.title, status: t.on_hold ? "on_hold" : t.status, waiting_on: t.on_hold?.reason,
+    // `brief` is only read for a task waiting for review (data.js).
+    definition, brief: t.brief, repos: t.repos ?? [], refs: (t.links ?? []).map((l) => l.value),
     jira: all("jira")[0], jira_links: all("jira_linked"), branch: all("branch")[0],
     herdr: all("session").findLast((s) => s.startsWith("herdr:"))?.slice(6), updated_at: t.updated_at, cost_usd: t.cost_usd };
 }
@@ -72,12 +75,15 @@ export const turnOf = (label) => (label?.startsWith("⛔") ? "stuck" : label?.st
 // What waits on me, most urgent first, oldest first within a kind: agents blocked on a permission, stuck, asking,
 // my PRs ready to merge, then agents that finished a turn I haven't looked at (Herdr's "done" turns "idle" once seen).
 // An agent dismissed at its current state (seq) stays out until its state changes.
-export const QUEUE_KINDS = ["blocked", "stuck", "ask", "merge", "done"];
-export function queueOf(agents, labelOf, dismissed = {}, prs = []) {
+export const QUEUE_KINDS = ["blocked", "stuck", "ask", "decision", "merge", "review", "done"];
+export function queueOf(agents, labelOf, dismissed = {}, prs = [], tasks = [], decisions = []) {
   const kindOf = (a) => (a.status === "working" ? null : a.status === "blocked" ? "blocked" : turnOf(labelOf(a.address)) ?? (a.status === "done" ? "done" : null));
   const items = [
     ...agents.map((a) => ({ kind: kindOf(a), agent: a, since: a.since ?? 0 })).filter((x) => x.kind && dismissed[x.agent.address] !== x.agent.seq),
     ...prs.filter((pr) => prState(pr)[2] === "Merge").map((pr) => ({ kind: "merge", pr, since: pr.updated ?? 0 })),
+    ...decisions.filter((d) => d.state === "open").map((d) => ({ kind: "decision", decision: d, since: d.asked_at,
+      task: tasks.find((t) => t.id === d.task && !t.repos.length) })).filter((x) => x.task),
+    ...tasks.filter((t) => t.status === "captured" && t.definition === "done").map((t) => ({ kind: "review", task: t, since: t.updated_at })),
   ];
   return items.sort((x, y) => QUEUE_KINDS.indexOf(x.kind) - QUEUE_KINDS.indexOf(y.kind) || x.since - y.since);
 }
@@ -270,4 +276,119 @@ export function withEvent(run, ev) {
   const env = { HUB_EVENT: ev.event, HUB_PR_URL: ev.pr.url, HUB_PR_REPO: ev.pr.repo, HUB_PR_NUMBER: ev.pr.number, HUB_PR_BRANCH: ev.pr.branch, HUB_PR_TITLE: ev.pr.title,
     HUB_PR_AGENT: ev.agent ?? "" };
   return `export ${Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" ")}; ${run}`;
+}
+
+// ---- Adding a task: its definition, then its repo ----
+const taskId = (id) => /^t-\d+$/.test(id);
+
+// Printed by a login shell's command before its own work: what stderr held until then is the shell's startup noise.
+export const RUN_MARK = "--hub-run--";
+
+// What a failed command said: astern --json's { error: { message } } wherever it is, else its first line.
+export function errorLine(r) {
+  const all = r.stderr.trim().split("\n");
+  const lines = all.slice(all.lastIndexOf(RUN_MARK) + 1);
+  for (const line of lines) try { return JSON.parse(line).error.message; } catch {}
+  return lines.find(Boolean) ?? String(r.code);
+}
+
+// The `zsh` arguments that start `astern define`: a login shell for the credentials (fnox), the id the only thing
+// from astern in the command, and the mod's `define_claude` setting beside it, never read as shell text.
+export function defineArgs(id, claude = "") {
+  if (!taskId(id)) return null;
+  return ["-lic", `[[ -n $1 ]] && export ASTERN_CLAUDE=$1; w=(); (( $+commands[fnox] )) && w=(fnox exec --); print -u2 -r -- ${RUN_MARK}; $w astern define --json ${id}`, "zsh", claude];
+}
+
+// The `zsh` arguments that open a brief in $EDITOR and save it back. The temp file holds the only copy of what was
+// typed: it goes once the save is done or nothing changed, else it stays and the tab says where.
+// The app replaces a tab's command by a shell when it ends: the terminal is ended instead, which closes the tab.
+export function editArgs(id) {
+  if (!taskId(id)) return null;
+  const read = `astern show ${id} --json | jq -ej .brief`;
+  // `command`: rm and cp are aliased to ask in my shell.
+  return ["-lic", `setopt pipefail
+f=$(mktemp "\${TMPDIR:-/tmp}/brief.XXXXXX") || exit
+leave() { [[ -n $HC_TERMINAL_ID ]] && hc kill $HC_TERMINAL_ID >/dev/null 2>&1; exit 0 }
+keep() { print -r -- "$1 Your text is in $f"; print "Press Enter to close."; read; command rm -f $f.was $f.now; leave }
+if ${read} >$f && command cp -f $f $f.was; then
+  \${=EDITOR:-vi} $f; edited=$?
+  if command cmp -s $f $f.was; then :
+  elif (( edited )); then keep "The editor failed: nothing saved."
+  elif ! ${read} >$f.now; then keep "Not saved: the task could not be read again."
+  elif ! command cmp -s $f.now $f.was; then keep "Not saved: the brief changed meanwhile."
+  elif ! astern update ${id} --brief-file $f; then keep "Not saved, for the reason above."
+  else herdr-app do hub.refresh >/dev/null 2>&1
+  fi
+else
+  print "The brief could not be read. Press Enter to close."; read
+fi
+command rm -f $f $f.was $f.now
+leave`];
+}
+
+// The button that (re)starts a captured task's definition, when it has none running or done.
+export const defineLabel = (task, old) => task.status !== "captured" || old ? null
+  : task.definition === "failed" ? "Try again" : task.definition ? null : "Define";
+
+export const NO_REPO = "no repo";
+// A repo is one folder name, never a path or an option. `ls -1p`'s output: folders end with "/".
+export const foldersOf = (ls) => ls.split("\n").filter((l) => /^\w[\w.-]*\/$/.test(l)).map((l) => l.slice(0, -1));
+
+// A repo a definition wrote as owner/name, where a folder's name is meant: ours keeps its name, cloned or not
+// (/hub start clones it); another owner's has no folder here.
+export const isOwned = (repo) => repo.includes("/");
+const toCorrect = (t) => (t.status === "captured" && t.definition === "done" ? t.repos.filter(isOwned) : []);
+const ownName = (repo) => repo.match(/^doctolib\/(\w[\w.-]*)$/i)?.[1];
+
+// The folders a task most likely belongs to: named in its title, brief or links, else the ones other tasks use.
+export function likelyRepos(task, folders, tasks = []) {
+  const text = [task.title, task.brief, ...(task.refs ?? [])].join(" ").toLowerCase();
+  const words = new Set(text.match(/[a-z0-9]+/g));
+  const score = (f) => {
+    const name = f.toLowerCase();
+    const whole = new RegExp(`(^|[^a-z0-9])${name.replaceAll(".", "\\.")}($|[^a-z0-9])`).test(text);
+    return (whole ? 10 : 0) + name.split(/[^a-z0-9]+/).filter((p) => p.length > 2 && words.has(p)).length;
+  };
+  return folders.map((f) => ({ f, s: score(f), used: tasks.filter((t) => t.repos?.includes(f)).length }))
+    .filter((x) => x.s || x.used).sort((a, b) => b.s - a.s || b.used - a.used).slice(0, 5).map((x) => x.f);
+}
+
+// What the repo questions still need, over the open `tasks`: { withdraw } a moot one (repo set, task `closed`),
+// { id, drop, add } corrects what a definition wrote, { id, repo } links an answer, { id, options } asks. A captured
+// task is asked once its definition left it without a repo, and again only after an answer that names no folder (given
+// outside the board).
+// shortcut: a repo removed by hand from a task is linked again from its answer; drop the answer's key then.
+export function repoSteps(tasks, decisions, folders, closed = []) {
+  const moot = decisions.filter((d) => d.state === "open" && (closed.includes(d.task) || tasks.some((t) => t.id === d.task && t.repos.length > toCorrect(t).length)))
+    .map((d) => ({ withdraw: d.id }));
+  if (!folders.length) return moot;
+  return [...moot, ...tasks.flatMap((t) => {
+    const drop = toCorrect(t);
+    if (drop.length) return [{ id: t.id, drop, add: [...new Set(drop.map(ownName))].filter((r) => r && !t.repos.includes(r)) }];
+    if (t.repos.length) return [];
+    const last = decisions.findLast((d) => d.task === t.id);
+    if (last && last.state !== "answered") return [];
+    const answer = last && (last.answer?.[0] ?? last.answer_text?.trim());
+    if (answer === NO_REPO) return [];
+    if (folders.includes(answer)) return [{ id: t.id, repo: answer }];
+    return t.status === "captured" && t.definition === "done" ? [{ id: t.id, options: likelyRepos(t, folders, tasks) }] : [];
+  })];
+}
+
+// How often the tasks are read while a definition runs, by how long one has been running.
+export const pollEvery = (ms) => (ms < 120_000 ? 3_000 : 15_000);
+
+// The free answer's field is shared: keeps what was typed for `from`, returns what was typed for `to`.
+export function swapDraft(drafts, from, value, to) {
+  if (from) drafts[from] = value;
+  return drafts[to] ?? "";
+}
+
+// `next` with `prev`'s tasks when astern failed on it, or when `prev` read them later (a slow fetch that started first).
+export function keepTasks(prev, next) {
+  if (!prev) return next;
+  const later = prev.tasksAt > next.tasksAt;
+  if (!later && next.astern) return next;
+  const { tasks, done, closed, decisions } = prev;
+  return { ...next, tasks, done, closed, decisions, ...(later && { astern: prev.astern, old: prev.old, notice: prev.notice, tasksAt: prev.tasksAt }) };
 }
