@@ -454,12 +454,13 @@ test("routine: one due as the hub starts gets this start's astern, not the path 
   const w = world();
   w.store["hub.bin"] = { astern: "/v/0.0.4/astern" };
   const exec = w.exec;
-  w.exec = async (cmd, args) => (cmd === "zsh" ? ok("astern=/v/0.0.5/astern") : exec(cmd, args));
+  w.exec = async (cmd, args) => (cmd === "zsh" ? ok("astern=/v/0.0.5/astern\nCLAUDE_CONFIG_DIR=/cfg") : exec(cmd, args));
   const started = await import("./data.js?routine");
   // When
   await started.runRoutine({ name: "fix", run: "echo hi" }, { event: "ci-passed", task: "t-1", pr: { url: "u", repo: "kube", number: 12, branch: "b", title: "t" } });
   // Then
   assert.ok(w.runs[0].includes("/v/0.0.5/astern"), w.runs[0].join(" "));
+  assert.equal(w.runs[0].at(-1), "/cfg", "and the folder of my Claude settings");
 });
 
 test("routine: its run is not the board's, even under one of its names", async () => {

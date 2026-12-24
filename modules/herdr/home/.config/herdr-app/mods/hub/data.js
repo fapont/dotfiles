@@ -9,9 +9,10 @@ export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
 // The app's programs get a bare PATH: mise's tools are looked up in an interactive zsh
 // (where mise is activated) and shared with every copy as absolute paths. The app keeps them on disk.
+// With them, the CLAUDE_CONFIG_DIR of that shell: astern looks there for the hook that measures a run's cost.
 export const bin = (name) => shared("hub.bin")?.[name] ?? name;
 async function resolveBins() {
-  const r = await exec("zsh", ["-lic", 'for b in astern yq gh hc git wt herdr-app; do print -r -- "$b=$(whence -p $b)"; done'], { timeout: 20_000 });
+  const r = await exec("zsh", ["-lic", 'for b in astern yq gh hc git wt herdr-app; do print -r -- "$b=$(whence -p $b)"; done; print -r -- "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR"'], { timeout: 20_000 });
   setShared("hub.bin", Object.fromEntries(r.stdout.split("\n").map((l) => l.split("=")).filter(([k, v]) => k && v)));
 }
 
@@ -603,7 +604,7 @@ export async function runRoutine(r, ev, why = "by hand") {
   const cwd = String(r.cwd ?? "~").replace("{repo}", ev?.pr.repo ?? "").replace(/^~(?=\/|$)/, home());
   if (ev) why = `${ev.event} ${ev.pr.repo}#${ev.pr.number}`;
   await freshBins();
-  const args = routineArgs({ astern: bin("astern"), id: ev?.task, name: r.name, why, cmd: withEvent(r.run, ev) });
+  const args = routineArgs({ astern: bin("astern"), claudeDir: shared("hub.bin")?.CLAUDE_CONFIG_DIR, id: ev?.task, name: r.name, why, cmd: withEvent(r.run, ev) });
   const res = await sh("hc", ["run", "--bg", "--no-parent", "--json", "--label", `hub.routine=${r.name}`, "--label", `hub.why=${why}`,
     "--cwd", cwd, "--", ...args]);
   if (res.code !== 0) notify({ title: `Routine ${r.name} did not start`, body: res.stderr.trim().slice(0, 200), level: "error" });

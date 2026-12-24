@@ -550,7 +550,7 @@ test("routines: the task a pull request's run counts for", async () => {
 });
 
 // The routine's script through zsh. `stub` is astern's `run`; the routine appends what it sees to `ran`.
-async function routine(stub, { run = "", name = "fix-ci", ev, astern, wait, kill, signal: sig = "SIGHUP", tools = {} } = {}) {
+async function routine(stub, { run = "", name = "fix-ci", ev, astern, wait, kill, signal: sig = "SIGHUP", tools = {}, claudeDir } = {}) {
   const { routineArgs, withEvent } = await import("./logic.js");
   const { spawn } = await import("node:child_process");
   const fs = await import("node:fs");
@@ -563,7 +563,7 @@ async function routine(stub, { run = "", name = "fix-ci", ev, astern, wait, kill
   for (const [tool, body] of Object.entries(tools)) write(tool, body);
   const event = ev ?? { event: "ci-passed", task: "t-1", pr: { url: "u", repo: "kube", number: 12, branch: "b", title: "t" } };
   const cmd = withEvent(`print -r -- "$HUB_TASK_ID|$HUB_PR_TITLE" >> ${dir}/ran; ${run}`, event);
-  const args = routineArgs({ astern: astern ?? `${dir}/astern`, id: event.task, name, why: `${event.event} ${event.pr.repo}#${event.pr.number}`, cmd });
+  const args = routineArgs({ astern: astern ?? `${dir}/astern`, claudeDir, id: event.task, name, why: `${event.event} ${event.pr.repo}#${event.pr.number}`, cmd });
   if (wait) args[3] = args[3].replace("repeat 200", `repeat ${wait}`);
   const env = { HOME: dir, ZDOTDIR: dir, TMPDIR: `${dir}/tmp`, PATH: `${dir}:${process.env.PATH}` };
   const p = spawn(args[0], args.slice(1), { env, cwd: dir, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -589,6 +589,11 @@ test("routines: a task's pull request routine runs through astern, its values ne
   assert.deepEqual([got.code, got.ran], [7, [`t-1|${title}`]], got.out);
   assert.deepEqual(got.argv.slice(0, 8), ["run", "t-1", "--name=-x; y z", "--why=ci-passed kube#12", "--", "zsh", "-f", "-c"]);
   assert.deepEqual([got.reached, got.left], ["", []]);
+});
+
+test("routines: astern is told where my Claude settings are, which a bare zsh does not know", async () => {
+  const told = async (claudeDir) => (await routine('echo "[$CLAUDE_CONFIG_DIR]"; exec "$@"', { claudeDir })).out.trim();
+  assert.deepEqual([await told("/my config"), await told(undefined)], ["[/my config]", "[]"]);
 });
 
 test("routines: with no task, the command line is what it was", async () => {

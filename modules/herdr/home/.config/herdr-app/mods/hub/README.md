@@ -185,6 +185,8 @@ link (`pr` link, branch, the task's own Jira key, a linked key), then the latest
 before. When astern does not get to start the command (missing, older than 0.0.4, a refusal, silent for 20 s), it runs
 plainly, once; whoever creates a marker first runs it, so never twice, whatever the routine's own exit code.
 
+astern finds the hook that measures the cost in `$CLAUDE_CONFIG_DIR`, as my login shell sets it.
+
 Under `astern run` the command has **no terminal** (pipes, and nothing to read on stdin): an interactive `claude "…"`
 does not work there, use `claude -p`; tools may drop colours and buffer what they print. A command that ignores the
 hangup of Stop outlives it, as astern runs it in a session of its own, and a stopped run can leave its

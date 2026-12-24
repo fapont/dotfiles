@@ -310,6 +310,7 @@ export const oneLine = (s) => Array.from(String(s ?? "")
 // whatever astern's exit code. A stopped run is not started again.
 const ROUTINE = `zmodload zsh/zselect
 a=$1 id=$2 name=$3 why=$4 cmd=$5
+[[ -n $6 ]] && export CLAUDE_CONFIG_DIR=$6
 d=$(mktemp -d "\${TMPDIR:-/tmp}/hub-routine.XXXXXX") || exec zsh -lic $cmd
 # The command notes that it starts, in a file opened here: still read once the folder is removed, by it or another.
 : >$d/said && exec 3<$d/said || exec zsh -lic $cmd
@@ -329,9 +330,9 @@ command rm -rf $d
 exec zsh -lic $cmd`;
 
 // The argv of a routine's terminal. `cmd`: the command line, its event already in it (withEvent).
-export function routineArgs({ astern, id, name, why, cmd }) {
+export function routineArgs({ astern, claudeDir = "", id, name, why, cmd }) {
   if (!taskId(id)) return ["zsh", "-lic", cmd];
-  return ["zsh", "-f", "-c", ROUTINE, "zsh", astern, id, oneLine(name) || "routine", oneLine(why) || "event", cmd];
+  return ["zsh", "-f", "-c", ROUTINE, "zsh", astern, id, oneLine(name) || "routine", oneLine(why) || "event", cmd, claudeDir];
 }
 
 // A run a routine made for a pull request, told by its reason: the board's own never have such a one.
