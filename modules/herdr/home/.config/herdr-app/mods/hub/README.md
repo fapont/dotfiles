@@ -109,8 +109,13 @@ Only `mcp__<server>__<tool>` names are taken. The runs are `claude -p --permissi
 | run | built-in tools | allowed | my settings |
 |---|---|---|---|
 | `close` | Read | the files of its private folder | not loaded, but the cost hook; no MCP server, no CLAUDE.md |
-| `keep` | none | `keep_tools` | loaded (hooks, plugins, what they allow), under `fnox exec` |
+| `keep` | none | `keep_tools` | not loaded, but the cost hook; no CLAUDE.md; the MCP servers of its tools, under `fnox exec` |
 | `close-ticket` | none | `close_ticket_tool` | the same |
+
+Which MCP servers `keep` and `close-ticket` get follows from their tools' names: my own server (`claude mcp add --scope
+user`) is handed over alone; a plugin's (`mcp__plugin_…`) comes with that one plugin, its hooks included; a claude.ai
+connector (`mcp__claude_ai_…`) comes with my other connectors, whose tools are refused. The prompt names the tools, and
+asks for the reason of a failure on the last line, the one the Queue shows.
 
 The `close` agent's environment holds what `claude` needs to start, sign in and be measured. Of secrets, what is left
 is its own sign-in (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`),

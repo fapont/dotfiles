@@ -3,7 +3,7 @@
 import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
 import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, isOwned, keepTasks, foldersOf, NO_REPO,
   PR_URL, ticketToClose, closeQuestion, isCloseQuestion, actionsDue, followupState, doneWarning, mcpTools, KEEP_TOOLS,
-  byAgent, chosen, wantsAction, keepPrompt, ticketPrompt, actionFlags, runArgs, closeArgs } from "./logic.js";
+  byAgent, chosen, wantsAction, keepPrompt, ticketPrompt, runArgs, closeArgs } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
@@ -430,21 +430,21 @@ async function startRun(f) {
     let args;
     if (f.name === "close") args = closeArgs({ id: f.task, why: f.why, agent, session: f.session, prs: f.prs });
     else {
-      let prompt, flags;
+      let prompt, tools;
       if (f.name === "keep") {
         const lessons = chosen(d);
         patch(f, { lessons });
-        prompt = keepPrompt(f.task, lessons);
-        flags = actionFlags(mcpTools((await setting("keep_tools")) || KEEP_TOOLS));
+        tools = mcpTools((await setting("keep_tools")) || KEEP_TOOLS);
+        if (!tools.length) return fail("keep_tools in ~/.hub/state.yaml names no MCP tool.");
+        prompt = keepPrompt(f.task, lessons, tools);
       } else {
         const { key, why } = await checkTicket(f.task);
         if (!key || !isCloseQuestion(d, key)) return drop(`${f.task}: ticket not closed`, why || "The answered question is not the board's.");
-        const tool = mcpTools(await setting("close_ticket_tool"));
-        if (tool.length !== 1) return fail(`Set close_ticket_tool in ~/.hub/state.yaml, or close ${key} yourself.`);
-        prompt = ticketPrompt(key);
-        flags = actionFlags(tool);
+        tools = mcpTools(await setting("close_ticket_tool"));
+        if (tools.length !== 1) return fail(`Set close_ticket_tool in ~/.hub/state.yaml, or close ${key} yourself.`);
+        prompt = ticketPrompt(key, tools);
       }
-      args = runArgs({ id: f.task, name: f.name, why: f.why, agent, prompt, flags });
+      args = runArgs({ id: f.task, name: f.name, why: f.why, agent, prompt, tools });
     }
     const r = await sh("hc", ["run", "--bg", "--no-parent", "--no-notify", "--rm", "--json", "--label", `hub.run=${f.name}`,
       "--cwd", home(), "--", "zsh", ...args]);

@@ -395,7 +395,53 @@ test("close: the runs' tools", async () => {
   assert.ok(settings.permissions.blockReadsOutsideWorkingDirectories);
   assert.deepEqual(Object.keys(settings), ["permissions", "hooks"]);
   assert.match(settings.hooks.SessionStart[0].hooks[0].command, /ASTERN_TASK.*astern hook claude-code/);
-  assert.deepEqual(actionFlags(["mcp__j__transition"]), ["--tools", "", "--permission-mode", "dontAsk", "--allowedTools", "mcp__j__transition"]);
+  assert.deepEqual(actionFlags(["mcp__j__transition"]), ["--tools", "", "--setting-sources", "project,local", "--permission-mode", "dontAsk",
+    "--disable-slash-commands", "--allowedTools", "mcp__j__transition"]);
+});
+
+// A keep or close-ticket run against stubs, on a Claude configuration with these servers and plugins.
+async function actionRun(tools, user = "{}") {
+  const { runArgs, keepPrompt } = await import("./logic.js");
+  const { spawnSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = fs.mkdtempSync(`${tmpdir()}/hub-action-test-`);
+  for (const d of ["tmp", "cfg"]) fs.mkdirSync(`${dir}/${d}`);
+  if (user) fs.writeFileSync(`${dir}/cfg/.claude.json`, user);
+  fs.writeFileSync(`${dir}/cfg/settings.json`, JSON.stringify({ permissions: { allow: ["mcp__other"] }, enabledPlugins: { "at.las@m": true, "at@m": true, "off@m": false } }));
+  const stub = (name, body) => fs.writeFileSync(`${dir}/${name}`, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  stub("astern", 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"');
+  stub("fnox", 'shift 2; exec "$@"');
+  stub("claude", `printf '%s\\0' "$@" > ${dir}/argv; cp mcp.json ${dir}; echo "$CLAUDE_CODE_DISABLE_CLAUDE_MDS" > ${dir}/mds; echo HUB-OK`);
+  const args = runArgs({ id: "t-1", name: "keep", why: "d-1", prompt: keepPrompt("t-1", ["it's $(x)"], tools), tools });
+  const r = spawnSync("zsh", ["-f", "-c", ...args.slice(1)], { encoding: "utf8", env: { HOME: dir, CLAUDE_CONFIG_DIR: `${dir}/cfg`, TMPDIR: `${dir}/tmp`, PATH: `${dir}:${process.env.PATH}` } });
+  const read = (f) => (fs.existsSync(`${dir}/${f}`) ? fs.readFileSync(`${dir}/${f}`, "utf8") : "");
+  const argv = read("argv").split("\0");
+  const got = { code: r.status, out: r.stdout.trim(), err: r.stderr.trim(), argv, mds: read("mds").trim(), left: fs.readdirSync(`${dir}/tmp`),
+    servers: Object.keys(JSON.parse(read("mcp.json") || "{}").mcpServers ?? {}), strict: argv.includes("--strict-mcp-config"),
+    settings: JSON.parse(argv[argv.indexOf("--settings") + 1] || "{}") };
+  fs.rmSync(dir, { recursive: true });
+  return got;
+}
+
+test("close: a run that writes gets the servers of its tools, and none of my settings", async () => {
+  const user = JSON.stringify({ mcpServers: { "my kb": { command: "x" }, other: { command: "y" } } });
+  for (const [why, tools, servers, plugins, strict] of [
+    ["my own server", ["mcp__my_kb__write", "mcp__my_kb__search"], ["my kb"], {}, true],
+    ["a connector", ["mcp__claude_ai_Atlassian__transitionJiraIssue"], [], {}, false],
+    ["a plugin", ["mcp__plugin_at_jira__transitionJiraIssue"], [], { "at@m": true }, false],
+    ["both", ["mcp__my_kb__write", "mcp__claude_ai_X__y"], ["my kb"], {}, false],
+    ["a plugin that is off", ["mcp__plugin_off_x__y"], [], {}, false],
+  ]) {
+    const got = await actionRun(tools, user);
+    assert.deepEqual([got.code, got.out, got.servers, got.settings.enabledPlugins, got.strict, got.mds, got.left], [0, "HUB-OK", servers, plugins, strict, "1", []], `${why}: ${got.err}`);
+    assert.deepEqual(Object.keys(got.settings), ["hooks", "enabledPlugins"], why);
+    assert.deepEqual(got.argv.slice(got.argv.indexOf("--allowedTools") + 1, -1), tools, why);
+    assert.ok(tools.every((t) => got.argv[1].includes(t)) && got.argv[1].includes("it's $(x)"), "the prompt names the tools");
+  }
+  assert.deepEqual([(await actionRun(["mcp__kb__x"], "")).code, (await actionRun(["mcp__kb__x"], "")).strict], [0, false], "no configuration file");
+  const broken = await actionRun(["mcp__kb__x"], "{");
+  assert.deepEqual([broken.code, broken.argv, broken.err.split("\n").at(-1)], [1, [""], "Your Claude configuration could not be read, so its MCP servers are unknown."]);
 });
 
 // The close run's script against stubs: `astern run` runs what follows `--`, `fnox` adds a secret.
@@ -455,6 +501,7 @@ test("close: bad lessons are dropped, the good ones asked once each, at most 7",
     ['Here are the lessons:\n```json\n["b", "a", "a", " a "]\n```', ["b", "a"]],
     ['Sure [see below]\n["a"]', undefined],
     [JSON.stringify(["a", "b\nc", "\u001b[2J", "x\u202ey", "x".repeat(201), "  ", 3, "tag\u{e0041}", "d 👩‍💻 co\u00adop"]), ["a", "d 👩‍💻 co\u00adop"]],
+    [JSON.stringify(["transcript.txt (t-178): kube: x", "prs.json: y", "transcript.txt is a: z", "read brief.json: w"]), ["kube: x", "y", "z", "read brief.json: w"]],
     [JSON.stringify(["1", "2", "3", "4", "5", "6", "7", "8"]), ["1", "2", "3", "4", "5", "6", "7"]],
   ]) {
     const got = await closeRun(reply);
@@ -476,7 +523,7 @@ test("close: a reply with no usable lesson asks nothing and fails with its whole
 
 test("close: ids and session ids are checked before the shell sees them", async () => {
   const { closeArgs, runArgs } = await import("./logic.js");
-  assert.deepEqual([closeArgs({ id: "t-1; x" }), runArgs({ id: "d-1", flags: [] })], [null, null]);
+  assert.deepEqual([closeArgs({ id: "t-1; x" }), runArgs({ id: "d-1", tools: [] })], [null, null]);
   assert.equal(closeArgs({ id: "t-1", session: "../../etc" })[6], "");
 });
 
