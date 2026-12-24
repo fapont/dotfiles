@@ -570,3 +570,59 @@ test("done: two copies settling the same close leave one question, or one run", 
   }
 });
 
+// A `keep` question the close run asked, on a closed task.
+function proposed(options) {
+  const w = world();
+  w.task.status = "concluded";
+  w.decisions.push({ id: "d-1", task: "t-1", key: "keep", state: "open", options });
+  seed(w);
+  return w;
+}
+
+test("lesson of my own: recorded as mine, the question asked again with its proposals and it", async () => {
+  // Given
+  const w = proposed(["p1", "p2", "p3"]);
+  const calls = [];
+  const exec = w.exec;
+  w.exec = (cmd, args) => (args[0] === "learn" && calls.push(args), exec(cmd, args));
+  // When
+  const mine = await hub.learnLesson(w.decisions[0], "-mine");
+  // Then
+  assert.deepEqual(calls, [["learn", "--json", "--author=board", "--", "t-1", "-mine"]]);
+  assert.equal(mine, "-mine");
+  assert.deepEqual([keeps(w)[0].state, open(w).map((d) => d.options), hub.followups()], ["withdrawn", [["p1", "p2", "p3", "-mine"]], []]);
+});
+
+test("lesson of my own: refused, the question stays as it is", async () => {
+  // Given
+  const w = proposed(["p1"]);
+  // When
+  const mine = await hub.learnLesson(w.decisions[0], "x".repeat(201));
+  // Then
+  assert.deepEqual([mine, open(w).map((d) => d.id), w.notes.length], [null, ["d-1"], 1]);
+});
+
+test("lesson of my own: a second ask that failed is tried again, proposals kept", async () => {
+  // Given
+  const w = proposed(["p1"]);
+  w.askRefused = true;
+  await hub.learnLesson(w.decisions[0], "mine");
+  const before = [open(w).length, hub.followups().map((f) => f.pending)];
+  w.askRefused = false;
+  // When
+  await hub.settleAsks();
+  // Then
+  assert.deepEqual(before, [0, [true]]);
+  assert.deepEqual([open(w).map((d) => d.options), hub.followups()], [[["p1", "mine"]], []]);
+});
+
+test("lesson of my own: nothing asked again over an answer given meanwhile", async () => {
+  // Given
+  const w = proposed(["p1"]);
+  const decision = { ...w.decisions[0] };
+  w.decisions[0].state = "answered";
+  // When
+  await hub.learnLesson(decision, "mine");
+  // Then
+  assert.deepEqual([keeps(w).length, w.asks, hub.followups()], [1, [], []]);
+});

@@ -4,7 +4,7 @@ import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
 import { theme, run, notify, shared, terminals, readTextFile } from "herdr";
 import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, swapDraft, QUEUE_KINDS } from "./logic.js";
 import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, hasBrief, answerRepo,
-  answerDecision, withdrawDecision, closeTask, closeWarning, runAgain, forget } from "./data.js";
+  answerDecision, withdrawDecision, learnLesson, closeTask, closeWarning, runAgain, forget } from "./data.js";
 import { chip, button, link, tint, GLYPH, heading } from "./ui.js";
 
 const STATUS = { captured: ["Captured", "muted"], ready: ["Ready", "accent"], in_progress: ["In progress", "working"],
@@ -56,6 +56,23 @@ export const pages = {
       if (!text || !asked) return;
       const sent = asked.key === "repo" ? answerRepo(asked, text, { free: true }) : answerDecision(asked, [text], { free: true });
       sent.then((ok) => ok && this.qDecision?.id === asked.id && this.answerInput.set_value(""));
+    });
+    // A lesson of my own, on the unfolded lessons' question.
+    this.lessonInput = InputState.new({ placeholder: "Add a lesson of my own… (Enter)" });
+    this.lessonDrafts = {};
+    this.lessonInput.on("submit", () => {
+      const text = this.lessonInput.value().trim();
+      const row = this.qOpen;
+      const asked = data()?.decisions?.find((d) => d.state === "open" && d.key === "keep" && rowId(d) === row);
+      if (!text || !asked || this.learning) return;
+      this.learning = true;
+      learnLesson(asked, text).finally(() => (this.learning = false)).then((mine) => {
+        if (mine === null) return;
+        (this.picks[row] ??= new Set()).add(mine);
+        delete this.lessonDrafts[row];
+        // Also redraws the row with its tick.
+        this.lessonInput.set_value(this.qOpen === row ? "" : this.lessonInput.value());
+      });
     });
   },
 
@@ -208,10 +225,12 @@ export const pages = {
       const { task, decision } = x;
       const id = decision ? rowId(decision) : task.id;
       const unfolded = this.qOpen === id;
+      const learns = decision?.key === "keep" && data()?.lessons?.[decision.task] !== undefined;
       const head = h_flex().id(`q-${id}`).gap(10).items_center().px(12).py(8).cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => {
           const next = unfolded ? null : decision;
           this.answerInput.set_value(swapDraft(this.drafts, this.qDecision?.id, this.answerInput.value(), next?.id));
+          this.lessonInput.set_value(swapDraft(this.lessonDrafts, this.qDecision && rowId(this.qDecision), this.lessonInput.value(), unfolded ? null : id));
           this.qOpen = unfolded ? null : id;
           this.qDecision = next;
           cx.notify();
@@ -230,6 +249,8 @@ export const pages = {
         .when(unfolded && Boolean(decision?.body), (el) => el.child(div().px(36).pb(8).text_size(12).text_color(t.muted).child(decision.body)))
         .when(unfolded && Boolean(decision?.text), (el) => el.child(div().px(36).pb(10)
           .child(Input.new(this.answerInput).h(30).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12))))
+        .when(unfolded && learns, (el) => el.child(div().px(36).pb(10)
+          .child(Input.new(this.lessonInput).h(30).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12))))
         .when(unfolded && !decision, (el) => el.child(div().px(14).py(10).border_t(1).border_color(t.border).text_size(12.5)
           .child(TextView.markdown(`qb-${id}`, task.brief || "No brief.").selectable(true))));
     };

@@ -8,10 +8,13 @@ const herdr = ["agents", "terminals", "spaces", "panes", "exec", "home", "run", 
 const EL = `const el = () => new Proxy({ held: [] }, { get: (o, k, me) => (k === "held" || k === "click" ? o[k] : (...a) => {
   if (k === "on_click") o.click = a[0];
   if (k === "child") o.held.push(a[0]);
+  if (k === "children") o.held.push(...a[0]);
+  if (k === "when" && a[0]) a[1](me);
   return me;
 }) });`;
 const STUBS = { herdr: herdr.map((n) => `export const ${n} = (...a) => globalThis.herdrWorld.${n}?.(...a);`).join("\n"),
-  "gpui-kit": `${EL} export const div = el;`, "gpui-base": `${EL} export const h_flex = el, v_flex = el, InputState = 0, Input = 0, TextView = 0, Popup = 0;` };
+  "gpui-kit": `${EL} export const div = el;`, "gpui-base": `${EL} export const h_flex = el, v_flex = el, InputState = { new: () => { const i = { text: "", value: () => i.text, set_value: (v) => (i.text = v), on: (e, f) => (i[e] = f) }; return i; } },
+    Input = { new: () => el() }, TextView = 0, Popup = 0;` };
 registerHooks({
   resolve: (s, context, next) => (s in STUBS ? { url: `stub:${s}`, shortCircuit: true } : next(s, context)),
   load: (url, context, next) => (url.startsWith("stub:") ? { format: "module", source: STUBS[url.slice(5)], shortCircuit: true } : next(url, context)),
@@ -76,4 +79,35 @@ test("repo: owner/name from a definition is corrected, and asked at once when it
     // Then
     assert.deepEqual([task.repos, w.calls.filter((a) => a[0] === "ask").length], [left, asks], String(repos));
   }
+});
+
+test("lessons' row: says what is left out; a typed lesson comes ticked, ticks stay, a refused one stays in the field", async () => {
+  // Given
+  const w = world({ id: "t-1", title: "x", status: "concluded", repos: [], links: [] });
+  const decisions = [{ id: "d-1", task: "t-1", key: "keep", state: "open", options: ["a", "b"], multi: true, question: "?" }];
+  Object.assign(w, { agents: () => [], terminals: () => [], spaces: () => [], panes: () => [] });
+  w.store["hub.data"] = { tasks: [], decisions, mine: [], lessons: { "t-1": 5 } };
+  const exec = w.exec;
+  w.exec = async (cmd, args) => {
+    if (cmd !== "astern") return exec(cmd, args);
+    if (args[0] === "learn") return args.at(-1) === "long" ? { code: 2, stdout: "", stderr: "too long" } : ok({ lesson: { text: args.at(-1) } });
+    if (args[0] === "lessons") return ok([{ text: "a" }]);
+    if (args[0] === "decisions") return ok(decisions);
+    return ok([]);
+  };
+  const view = Object.create(pages);
+  view.initPages();
+  const cx = { stop_propagation() {}, notify() {}, spawn() {} };
+  const all = (e) => (typeof e === "string" ? [e] : [e, ...(e?.held ?? []).flatMap(all)]);
+  const shows = () => all(view.renderQueue(cx)).filter((x) => typeof x === "string");
+  const submit = async (text) => { view.lessonInput.set_value(text); view.lessonInput.submit(null, cx); await new Promise((r) => setTimeout(r, 10)); };
+  assert.ok(shows().includes("3 more lessons left out"));
+  view.qOpen = "keep-t-1";
+  view.picks["keep-t-1"] = new Set(["b"]);
+  // When
+  await submit("long");
+  const refused = view.lessonInput.value();
+  await submit("mine");
+  // Then
+  assert.deepEqual([refused, view.lessonInput.value(), [...view.picks["keep-t-1"]]], ["long", "", ["b", "mine"]]);
 });

@@ -91,9 +91,11 @@ for, and if the move fails the space stays. Then, in the background:
   and no PR of the task is open (mine, or linked to it with a `pr` link). While GitHub or astern does not answer, it says
   so and tries again at each refresh.
 
+Unfolded, a `keep` question (from either) takes a lesson of my own: Enter records it (`astern learn`), withdraws the
+question and asks it again with it, ticked; the other ticks stay. A lesson astern refuses (too long) stays in the field.
 While astern fails to give the lessons or to take the question, the board says so and tries again at each refresh.
-Lessons need astern 0.0.6: with an older one Done starts `close` as before. Sessions may run `astern learn` without
-asking (`modules/agents/claude/settings.d/10-permissions.json`).
+Lessons need astern 0.0.6: with an older one Done starts `close` as before, and there is no field. Sessions may run
+`astern learn` without asking (`modules/agents/claude/settings.d/10-permissions.json`).
 
 An answer, given in the Queue or with `astern answer`, starts its run once (`~/.hub/claims/`): `yes` moves the ticket,
 the lessons ticked are written to the knowledge base. Everything is checked again first (task still closed, answer still

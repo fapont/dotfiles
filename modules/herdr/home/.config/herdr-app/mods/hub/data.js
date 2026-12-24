@@ -4,7 +4,7 @@ import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, n
 import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, isOwned, keepTasks, foldersOf, NO_REPO,
   PR_URL, ticketToClose, closeQuestion, isCloseQuestion, actionsDue, followupState, doneWarning, mcpTools, KEEP_TOOLS,
   byAgent, chosen, wantsAction, keepPrompt, ticketPrompt, runArgs, closeArgs, routineArgs, isRoutineRun,
-  keepOptions, KEEP_QUESTION } from "./logic.js";
+  keepOptions, KEEP_QUESTION, MAX_OPTIONS } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
@@ -351,9 +351,20 @@ export async function closeTask(t) {
 }
 
 // A `pending` follow-up is a question still to settle, retried at every refresh until astern has it. After Done: the
-// task's lessons to tick, else (none, or an astern with no `lessons`) the `close` run that proposes some.
+// task's lessons to tick, else (none, or an astern with no `lessons`) the `close` run that proposes some. With
+// `options`: the question asked again, a typed lesson added, in place of `decision`.
 async function propose(f) {
   try {
+    if (f.options) {
+      const d = (await json("astern", ["decisions", f.task, "--key", "keep", "--json"])).find((x) => x.id === f.decision);
+      // Answered meanwhile: that answer counts.
+      if (d?.state === "answered") return forget(f);
+      if (d?.state === "open") {
+        const r = await astern("withdraw", d.id);
+        if (r.code !== 0) throw new Error(errorLine(r));
+      }
+      return await askKeep(f, f.options);
+    }
     const { status } = await json("astern", ["show", f.task, "--json"]);
     if (status === "dropped") return forget(f);
     if (status !== "concluded") return;
@@ -379,6 +390,25 @@ async function askKeep(f, options) {
   forget(f);
   if (JSON.parse(r.stdout).differs) notify({ title: `${f.task}: lessons not asked`, body: "Another question already waits under keep.", level: "warning" });
   await reloadTasks();
+}
+
+// A lesson typed in the question's row: recorded, then the question asked again with it. Returns its text as astern
+// holds it, or null when the field must keep what was typed.
+export async function learnLesson(decision, text) {
+  const r = await astern("learn", "--json", BY_ME, "--", decision.task, text);
+  if (r.code !== 0) return failed(`${decision.task}: lesson not recorded`, r), null;
+  const mine = JSON.parse(r.stdout).lesson.text;
+  if (decision.options.includes(mine)) return mine;
+  const list = await astern("lessons", decision.task, "--json");
+  if (list.code !== 0) return failed(`${decision.task}: lesson recorded, not shown`, list), null;
+  const options = keepOptions(JSON.parse(list.stdout), decision.options, mine);
+  if (options.length > MAX_OPTIONS) {
+    notify({ title: `${decision.task}: lesson recorded, not shown`, body: "The question is full.", level: "warning" });
+    return mine;
+  }
+  // Recorded before the question is withdrawn, so that its proposals cannot be lost.
+  await propose(follow({ task: decision.task, name: "keep", why: "asked again", decision: decision.id, options, pending: true }));
+  return mine;
 }
 
 // Read afresh, before asking and again before acting: the task, who shares its ticket, my open PRs and its linked
