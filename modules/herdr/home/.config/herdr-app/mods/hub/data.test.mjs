@@ -11,7 +11,7 @@ registerHooks({
 });
 globalThis.herdrWorld = { home: () => "/home/u" }; // read as data.js loads
 const hub = await import("./data.js");
-const { closeQuestion } = await import("./logic.js");
+const { closeQuestion, dropQuestion } = await import("./logic.js");
 
 const LINK = "https://github.com/o/r/pull/9";
 const ok = (v = "") => ({ code: 0, stdout: typeof v === "string" ? v : JSON.stringify(v), stderr: "" });
@@ -625,4 +625,200 @@ test("lesson of my own: nothing asked again over an answer given meanwhile", asy
   await hub.learnLesson(decision, "mine");
   // Then
   assert.deepEqual([keeps(w).length, w.asks, hub.followups()], [1, [], []]);
+});
+
+// ---- Start and Drop ----
+// The world with t-1 `ready`, and every step a start takes recorded in `w.steps`. `w.fail`: the step that fails.
+function ready(over = {}) {
+  const w = world();
+  Object.assign(w.task, { status: "ready", title: "Fix the thing", brief: "## Goal\nx", repos: ["web"], links: [{ kind: "jira", value: "AB-1" }] }, over);
+  Object.assign(w, { steps: [], fail: null, settings: { close_ticket_tool: "mcp__j__transitionJiraIssue" }, spaces_: [] });
+  w.readTextFile = async () => "## When done\nLink <id>.\n";
+  const exec = w.exec;
+  const step = (name, detail) => {
+    w.steps.push([name, detail]);
+    return w.fail === name ? no(`${name} failed`) : null;
+  };
+  w.exec = async (cmd, args, opts) => {
+    const [a] = args;
+    if (cmd === "zsh" && args[1].includes("HUB-TREE")) return step("tree", args.slice(3)) ?? ok("noise\nHUB-TREE /trees/web\n");
+    if (cmd === "zsh" && a === "-fc") return step("brief", args.at(-1)) ?? ((w.task.brief = args.at(-1)), ok());
+    if (cmd === "yq") return ok(w.settings[args[1].match(/^\.(\w+)/)[1]] ?? "");
+    if (cmd === "herdr-app" && args[1] === "space.new") return step("space", JSON.parse(args[2])) ?? ok({ space: "sp9", terminal: "t9" });
+    if (cmd === "herdr-app") return step("close", JSON.parse(args[2])) ?? ok();
+    if (cmd === "astern" && a === "update") return step("link", args.slice(2)) ?? ok();
+    if (cmd === "astern" && a === "move") {
+      const refused = step("move", args.slice(2));
+      if (!refused) w.task.status = args[2];
+      return refused ?? ok();
+    }
+    return exec(cmd, args, opts);
+  };
+  w.setShared("hub.data", { astern: true, old: false, tasks: [], decisions: w.decisions, mine: [], merged: [] });
+  return w;
+}
+const did = (w) => w.steps.map((s) => s[0]);
+const detail = (w, name) => w.steps.find((s) => s[0] === name)?.[1];
+
+test("start: branch, brief, space, links, status, then the ticket, with no /hub sent", async () => {
+  // Given
+  const w = ready();
+  // When
+  await hub.startTask("t-1");
+  // Then
+  assert.deepEqual(did(w), ["tree", "brief", "space", "link", "move"]);
+  assert.deepEqual(detail(w, "tree"), ["web", "ab-1-fix-the-thing"]);
+  assert.equal(detail(w, "brief"), "## Goal\nx\n\n## When done\nLink t-1.\n");
+  const space = detail(w, "space");
+  assert.deepEqual([space.name, space.folder, space.focus], ["t-1 Fix the thing", "/trees/web", false]);
+  assert.deepEqual(space.argv.slice(3), ["zsh", "t-1", "", detail(w, "brief")]);
+  assert.deepEqual(detail(w, "link"), ["--link", "session:herdr:sp9", "--link", "branch:ab-1-fix-the-thing"]);
+  assert.deepEqual(detail(w, "move"), ["in_progress"]);
+  assert.deepEqual(names(w), ["hub.run=start-ticket"]);
+  assert.ok(w.runs[0].some((a) => a.includes("AB-1") && a.includes("transition id 31")));
+  assert.deepEqual(hub.followups().map((f) => f.name), ["start-ticket"]);
+});
+
+test("start: no repo starts in my home with no git step; a linked branch and the command setting are kept", async () => {
+  // Given
+  const w = ready({ repos: [], links: [{ kind: "session", value: "herdr:spOld" }] });
+  w.settings.start_claude = "codex --full";
+  // When
+  await hub.startTask("t-1");
+  // Then
+  assert.deepEqual(did(w), ["brief", "space", "link", "move"]);
+  assert.deepEqual([detail(w, "space").folder, detail(w, "space").argv.at(-2)], ["/home/u", "codex --full"]);
+  assert.deepEqual(detail(w, "link"), ["--link", "session:herdr:sp9", "--unlink", "session:herdr:spOld"]);
+  assert.deepEqual(w.runs, [], "no ticket");
+
+  const linked = ready({ links: [{ kind: "branch", value: "feat/mine" }] });
+  await hub.startTask("t-1");
+  assert.deepEqual([detail(linked, "tree"), detail(linked, "link")], [["web", "feat/mine"], ["--link", "session:herdr:sp9"]]);
+});
+
+test("start: two clicks start a task once", async () => {
+  // Given
+  const w = ready();
+  // When
+  await Promise.all([hub.startTask("t-1"), hub.startTask("t-1")]);
+  // Then
+  assert.equal(did(w).filter((s) => s === "space").length, 1);
+});
+
+test("start: a failing step leaves the task ready, nothing half linked, and a row to run again", async () => {
+  for (const [fail, over, steps] of [
+    ["tree", {}, ["tree"]],
+    ["brief", {}, ["tree", "brief"]],
+    ["space", {}, ["tree", "brief", "space"]],
+    ["link", {}, ["tree", "brief", "space", "link", "close"]],
+    ["move", {}, ["tree", "brief", "space", "link", "move", "link", "close"]],
+    [null, { repos: ["../x"] }, []],
+    [null, { brief: " " }, []],
+  ]) {
+    // Given
+    const w = ready(over);
+    w.fail = fail;
+    // When
+    await hub.startTask("t-1");
+    // Then
+    assert.deepEqual([did(w), w.task.status, w.runs], [steps, "ready", []], String(fail));
+    const [row, ...more] = hub.followups();
+    assert.deepEqual([row.name, row.state, more], ["start", "failed", []], String(fail));
+    assert.equal(hub.queue().filter((x) => x.kind === "failed").length, 1);
+    if (fail === "move") assert.deepEqual(w.steps[5][1], ["--unlink", "session:herdr:sp9", "--unlink", "branch:ab-1-fix-the-thing"]);
+    if (fail === "link" || fail === "move") assert.deepEqual(detail(w, "close"), { id: "sp9", confirmed: true });
+  }
+});
+
+test("start: run again starts it; a task that moved on is dropped from the Queue", async () => {
+  for (const [status, spaces] of [["ready", 1], ["in_progress", 0]]) {
+    // Given
+    const w = ready();
+    w.fail = "tree";
+    await hub.startTask("t-1");
+    w.fail = null;
+    w.task.status = status;
+    w.steps.length = 0;
+    // When
+    await hub.runAgain(hub.followups()[0]);
+    // Then
+    assert.equal(did(w).filter((s) => s === "space").length, spaces, status);
+    assert.deepEqual(hub.followups().filter((f) => f.name === "start"), [], status);
+  }
+});
+
+test("start: a ticket that cannot be moved is a Queue row, the start stands", async () => {
+  // Given
+  const w = ready();
+  w.settings.close_ticket_tool = "";
+  // When
+  await hub.startTask("t-1");
+  // Then
+  assert.equal(w.task.status, "in_progress");
+  assert.deepEqual(w.runs, []);
+  const [row] = hub.followups();
+  assert.deepEqual([row.name, row.state], ["start-ticket", "failed"]);
+  assert.match(row.summary, /close_ticket_tool.*AB-1/);
+  // Run again, once set.
+  w.settings.close_ticket_tool = "mcp__j__transitionJiraIssue";
+  await hub.runAgain(row);
+  assert.deepEqual(names(w), ["hub.run=start-ticket"]);
+});
+
+test("start: left by an app that quit, it fails and can be run again", async () => {
+  // Given
+  const w = ready();
+  w.store["hub.followups"] = [{ task: "t-1", name: "start", why: "started from the board", at: Date.now() - 16 * 60_000, state: "starting" }];
+  // When
+  await hub.pollFollowups();
+  // Then
+  assert.deepEqual([hub.followups()[0].state, hub.isStarting("t-1")], ["failed", false]);
+});
+
+test("start and drop: an astern too old sends the hub session, as Done does", async () => {
+  for (const [call, command] of [[() => hub.startTask("t-1"), "/hub start t-1"], [() => hub.dropTask({ id: "t-1" }), "/hub drop t-1"]]) {
+    // Given
+    const w = ready();
+    w.store["hub.data"].old = true;
+    w.agents = () => [{ address: "h", space_name: "hub", app: "claude-code" }];
+    const sent = [];
+    const exec = w.exec;
+    w.exec = (cmd, args) => (cmd === "hc" && args[0] === "send" ? (sent.push(args[2]), Promise.resolve(ok())) : exec(cmd, args));
+    // When
+    await call();
+    // Then
+    assert.deepEqual([sent, did(w)], [[command], []]);
+  }
+});
+
+test("drop: dropped with its reason, then the ticket asked as after Done; a yes on the board moves it", async () => {
+  // Given
+  const w = ready();
+  // When
+  await hub.dropTask({ id: "t-1" }, "  no longer\nneeded ");
+  // Then
+  assert.deepEqual(detail(w, "move"), ["dropped", "--reason=no longer needed"]);
+  assert.deepEqual(w.asks[0].slice(0, 2), ["t-1", dropQuestion("AB-1")]);
+  assert.deepEqual([w.store["hub.unasked"], w.runs], [[], []], "no answer, ticket left as it is");
+  w.decisions.push(answered("close-ticket", { question: dropQuestion("AB-1") }));
+  await hub.reloadTasks();
+  await hub.settleDecisions();
+  assert.deepEqual(names(w), ["hub.run=close-ticket"]);
+});
+
+test("drop: no reason, no flag; a refused move asks nothing; a shared ticket is not asked", async () => {
+  const w = ready();
+  await hub.dropTask({ id: "t-1" });
+  assert.deepEqual(detail(w, "move"), ["dropped"]);
+
+  const refused = ready();
+  refused.fail = "move";
+  await hub.dropTask({ id: "t-1" }, "x");
+  assert.deepEqual([refused.asks, refused.store["hub.unasked"]], [[], []]);
+
+  const shared = ready();
+  shared.others.push({ id: "t-2", title: "o", status: "ready", links: [{ kind: "jira", value: "AB-1" }] });
+  await hub.dropTask({ id: "t-1" });
+  assert.deepEqual(shared.asks, []);
+  assert.ok(shared.notes.some((n) => /ticket left open/.test(n)));
 });

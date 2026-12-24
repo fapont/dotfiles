@@ -24,7 +24,7 @@ instead of touring the spaces:
 4. **Decisions** (`◇`): every open `astern ask`, answered in place: a button per option, ticked lines and Send for several,
    a typed answer when it takes one, Dismiss to withdraw (the repo question of a new task, below, has none). **Failed runs** (`⚠`) of a closed task come before (Closing a task)
 5. **Ready to merge**: my approved, green PRs (Merge, two clicks)
-6. **To review** (`✎`): tasks still captured whose brief is written: **Ready**, **Start** (ready, then `/hub start`), **Edit** (the brief in `$EDITOR`, saved on exit; when it can't be, or the brief changed meanwhile, the tab keeps your text and says where; the tab closes by itself); click to read it
+6. **To review** (`✎`): tasks still captured whose brief is written: **Ready**, **Start** (ready, then Starting a task), **Edit** (the brief in `$EDITOR`, saved on exit; when it can't be, or the brief changed meanwhile, the tab keeps your text and says where; the tab closes by itself); click to read it
 7. **Finished, not seen yet** (`✓`): Herdr's "done", which turns "idle" once I look at the agent
 
 A row shows the space, the gist (the question, the `⛔` line, else the handoff's **Done** line), and how long it waits;
@@ -44,7 +44,7 @@ Review and Merged come from the PRs; astern has no such status. A warning shows 
 - A PR belongs to a task by a `pr` link, its branch, or one of its Jira keys in its title or branch. A key matches
   whole, in any case: `AB-1` is in `feat/ab-1_x`, not in `AB-12` or `XAB-1`.
 - A card moves on with its PRs: all out of draft → Review, all merged → Merged.
-- Per card: its Jira keys (links), its PRs with their state, and the next action — Open (its agent), Start, Spec, Resume, Hold, Done (Closing a task) / Drop (click twice), and its cost once measured.
+- Per card: its Jira keys (links), its PRs with their state, and the next action — Open (its agent), Start (Starting a task), Spec, Resume, Hold, Done (Closing a task) / Drop (Dropping a task), and its cost once measured.
 - Filter field, and a field that adds a task (below). Triage and Show done buttons.
 
 ## Adding a task
@@ -75,6 +75,39 @@ Give it read tools only: the tracker's and Slack's get/search ones, named as `/m
 astern lets the agent write its own task and nothing else, but what my Claude settings allow stays allowed.
 
 It needs astern 0.0.4: an older one still lists and adds, and says so.
+
+## Starting a task
+
+**Start** (a `ready` card, or a brief to review in the Queue) is done by the board, with no agent in between; several run
+side by side, and a second click on the same task does nothing. In order:
+
+1. the task is read again: still `ready`, with a brief;
+2. with a repo (the first one), its worktree, in a `zsh -lic` of its own: `wt-clone` when `~/Doctolib/<repo>` is missing,
+   `git fetch`, then `wt switch`, `--create` for a branch nowhere yet. The branch is the task's `branch` link, else
+   `<ticket key or task id>-<slug of the title>`. Without a repo: `~`, no git;
+3. the brief's `## When done` is added or replaced, with the text of the skill's `when-done.md`;
+4. a space in that folder, its session `astern exec <id> -- fnox exec -- <start_claude> <brief>` (fnox when there is one);
+5. the `session:herdr:` and `branch` links, then `in_progress`. A step that fails leaves the task `ready`, the links and
+   the space undone, and a row in the Queue with **Run again**. A worktree or a brief already written stays;
+6. with a ticket, a run `start-ticket` moves it to "En cours" (`close_ticket_tool`). No tool, or a failure: a row in the
+   Queue, the task stays started.
+
+The `## Story context` block is not refreshed (`/hub start` in a session does).
+
+`start_claude`, in `~/.hub/state.yaml`, is the session's command (default `claude`), split on spaces, the brief its last
+argument. The board still only sees Claude Code sessions as a task's agent.
+
+```yaml
+start_claude: claude --model opus
+```
+
+## Dropping a task
+
+**Drop** (a card not started), twice, with an optional one-line reason typed between the two clicks: `astern move <id>
+dropped` at once, then the ticket question of Closing a task, worded `The task was dropped. Move KEY to Done?`: the
+run's one tool can only make that transition, so for "won't do" answer no, or drop with `/hub drop` in a session.
+
+With an astern older than 0.0.4, Start and Drop send `/hub …` to the hub session.
 
 ## Closing a task
 
@@ -110,7 +143,7 @@ Settings, in `~/.hub/state.yaml`, all optional but `close_ticket_tool` and `keep
 
 ```yaml
 agent: claude --model haiku                      # every background run (define_claude wins for definitions); no permission flags
-close_ticket_tool: mcp__<server>__transitionJiraIssue   # without it, a "yes" shows as failed
+close_ticket_tool: mcp__<server>__transitionJiraIssue   # without it, a "yes" and a start's ticket show as failed
 keep_project: <project>                          # of the knowledge base; without it, `keep` shows as failed
 keep_tools: mcp__personnal-coding__basic_memory-bm_write mcp__personnal-coding__basic_memory-bm_search   # the default
 ```
@@ -121,7 +154,7 @@ Only `mcp__<server>__<tool>` names are taken. The runs are `claude -p --permissi
 |---|---|---|---|
 | `close` | Read | the files of its private folder | not loaded, but the cost hook; no MCP server, no CLAUDE.md |
 | `keep` | ToolSearch | `keep_tools` | not loaded, but the cost hook; no CLAUDE.md; the MCP servers of its tools, under `fnox exec` |
-| `close-ticket` | ToolSearch | `close_ticket_tool` | the same |
+| `close-ticket`, `start-ticket` | ToolSearch | `close_ticket_tool` | the same |
 
 Which MCP servers `keep` and `close-ticket` get follows from their tools' names: my own server (`claude mcp add --scope
 user`) is handed over alone; a plugin's (`mcp__plugin_…`) comes with that one plugin, its hooks included; a claude.ai
@@ -240,7 +273,7 @@ Keys (in `~/.config/herdr-app/keys.json`, not in the dotfiles): `⌘⌥1` Queue 
 | `pages.js` | Queue and Tasks pages |
 | `routines.js` | Routines page and reader |
 | `panel.js`, `review.js` | right panel |
-| `data.js` | data from astern, `~/.hub`, GitHub and herdr-core; actions (adding, defining, answers, closing); routine runs and run log |
+| `data.js` | data from astern, `~/.hub`, GitHub and herdr-core; actions (adding, defining, starting, dropping, answers, closing); routine runs and run log |
 | `logic.js` | pure rules (PR state, schedules, events…), tested by `logic.test.mjs`; `data.test.mjs` tests what closing does |
 | `ui.js`, `link.js` | building blocks, link handler |
 

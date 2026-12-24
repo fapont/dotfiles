@@ -41,9 +41,9 @@ Fields of a task:
 - Links: `jira` is the task's own ticket, one at most (transitions and "one ticket = one task" apply to it only). `jira_linked` = other keys this task carries (tickets it created while running, e.g. a staging and a prod split): their PRs belong to it. A sub-ticket triaged on its own still gets its own task. `branch`: the task's branch, one. `session:herdr:sp…`: its Herdr app space once started, one (`w…` = legacy herdr TUI).
 - `parent` = the Jira parent of a ticket (the `parent` field of the Jira result). A sub-ticket is never merged into its parent's task. The brief of a task with a `parent` carries a `## Story context` block: the parent's key, title and description summary, and its sibling tasks (id, Jira key, title, status, PRs).
 
-`~/.hub/` (never in the dotfiles repo; `mkdir -p ~/.hub && chmod 700 ~/.hub`) keeps what is not a task: `state.yaml` (`last_triage` ISO and `last_triage_ts` epoch: Slack cutoff for /hub triage; the mod's `define_claude`, `agent`, `close_ticket_tool`, `keep_project`, `keep_tools`: see its README; changing one key keeps the others) and the mod's `routines.yaml`. A routine that reads `~/.hub/tasks.yaml` must call `astern list --all --json` instead, and allow `Bash(astern list *)`.
+`~/.hub/` (never in the dotfiles repo; `mkdir -p ~/.hub && chmod 700 ~/.hub`) keeps what is not a task: `state.yaml` (`last_triage` ISO and `last_triage_ts` epoch: Slack cutoff for /hub triage; the mod's `define_claude`, `start_claude`, `agent`, `close_ticket_tool`, `keep_project`, `keep_tools`: see its README; changing one key keeps the others) and the mod's `routines.yaml`. A routine that reads `~/.hub/tasks.yaml` must call `astern list --all --json` instead, and allow `Bash(astern list *)`.
 
-The Herdr app's `hub` layout draws the tasks, the agents and the PRs live (mod `modules/herdr/home/.config/herdr-app/mods/hub`, whose buttons send `/hub …` to the Claude of the space named `hub`; its add field runs `astern add` and `astern define` itself, with no `/hub add`, and its Done button closes the task with no `/hub done`). Its routines for a task's pull request are that task's runs (`astern log <id>`, `$HUB_TASK_ID`).
+The Herdr app's `hub` layout draws the tasks, the agents and the PRs live (mod `modules/herdr/home/.config/herdr-app/mods/hub`, whose buttons send `/hub …` to the Claude of the space named `hub`; its add field runs `astern add` and `astern define` itself, with no `/hub add`, and its Start, Drop and Done buttons start, drop and close the task with no `/hub` command). Its routines for a task's pull request are that task's runs (`astern log <id>`, `$HUB_TASK_ID`).
 
 Tasks store references, not copies: Jira status, PRs and agent state are always read live. Briefs summarize; never copy secrets, tokens or patient data into astern or `~/.hub`.
 
@@ -153,7 +153,7 @@ Park a started task without losing where it was; do every step without asking, u
 
 ## `/hub drop <id> [why]`
 
-Abandon a task not started (`ready` or `captured`) that is no longer needed. A started one → say to use `/hub done`.
+Run by me in a session (the board's Drop button drops on its own: the mod's README, "Dropping a task"). Abandon a task not started (`ready` or `captured`) that is no longer needed. A started one → say to use `/hub done`.
 
 1. **Why**: from `[why]`; none given → one line inferred from the brief, said back to me, not asked.
 2. **Jira**: if the task has a key and no other open task shares it, ask me (one AskUserQuestion): "Close KEY as won't do (Recommended)" or "Leave it open". On yes, `getTransitionsForJiraIssue` and take the one to a "Won't do"/"Cancelled"/"Rejected" status, else the Done one (`71`), with a comment in English giving the reason and AI attribution.
