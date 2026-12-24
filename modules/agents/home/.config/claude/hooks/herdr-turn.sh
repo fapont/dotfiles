@@ -1,6 +1,6 @@
 #!/bin/sh
 # Claude hook inside herdr: labels the agent for the sidebar / hub board and sends a macOS
-# notification whose click jumps to this very agent.
+# notification whose click jumps to this very agent (a peek for one of the board's own sessions, which have no space).
 #   stop     the turn ended: "⛔ <what blocks>" if it says it is blocked, "❓ <the question>" if it ends on one,
 #            else "✓ finished" (no notification: it waits in the hub's Queue). In the app, all it said goes
 #            to ~/.hub/handoffs/<terminal>.md, which the Queue shows.
@@ -58,10 +58,19 @@ fi
 # Not for the agent I'm looking at; the click focuses this agent.
 if [ $host = app ]; then
   [ "$(herdr-app status 2>/dev/null | jq -r .agent)" = "$term" ] && exit 0
-  space=$(hc get "$term" | jq -r '.labels["herdr.space"] // ""')
-  name=$(herdr-app ls 2>/dev/null | jq -r --arg s "$space" '.spaces[] | select(.id == $s) | .name')
+  got=$(hc get "$term")
+  # A board session (label hub.session) has no space: it is named after its kind, and the click peeks at it.
+  name=$(printf '%s' "$got" | jq -r '.labels | if .["hub.session"] == "spec" then "Spec \(.["hub.task"])"
+    elif .["hub.session"] == "triage" then "Triage" elif .["hub.session"] then "Hub" else "" end')
+  if [ -n "$name" ]; then
+    action=terminal.peek
+  else
+    action=agent.focus
+    space=$(printf '%s' "$got" | jq -r '.labels["herdr.space"] // ""')
+    name=$(herdr-app ls 2>/dev/null | jq -r --arg s "$space" '.spaces[] | select(.id == $s) | .name')
+  fi
   group=$term app_id=dev.herdr.app
-  focus="$(command -v herdr-app) do agent.focus '{\"terminal\":\"$term\"}'"
+  focus="$(command -v herdr-app) do $action '{\"terminal\":\"$term\"}'"
 else
   [ "$(herdr agent get "$pane" | jq -r .result.agent.focused)" = true ] && exit 0
   ws=${pane%%:*}
