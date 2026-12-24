@@ -424,7 +424,7 @@ test("answer: an agent's question has it typed in the agent's terminal, on one l
   await hub.answerDecision(question(), ["a", "b"]);
   await hub.answerDecision(question({ id: "d-2" }), [`one\ntwo ${"x".repeat(300)}`], { free: true });
   // Then
-  assert.deepEqual(w.sent, [["t1", "Answer to d-1 (Which one?): a, b"], ["t1", `Answer to d-2 (Which one?): one two ${"x".repeat(300)}`]]);
+  assert.deepEqual(w.sent, [["t1", "Answer to d-1, already recorded on the task (Which one?): a, b"], ["t1", `Answer to d-2, already recorded on the task (Which one?): one two ${"x".repeat(300)}`]]);
 });
 
 test("answer: the session that asked before the task's agent, else the task's agent", async () => {

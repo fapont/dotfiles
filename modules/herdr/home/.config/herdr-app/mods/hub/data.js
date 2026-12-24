@@ -804,7 +804,8 @@ const unsent = () => shared("hub.answers") ?? [];
 
 function keepAnswer({ id, task, key, author, question }, answer) {
   if (BOARD_KEYS.includes(key) || !authorTerminals(author)) return;
-  const line = `Answer to ${id} (${oneLine(question)}): ${oneLine(answer, Infinity)}`;
+  // The agent is told to record an answer given in its conversation: this one is.
+  const line = `Answer to ${id}, already recorded on the task (${oneLine(question)}): ${oneLine(answer, Infinity)}`;
   setShared("hub.answers", [...unsent().filter((x) => x.id !== id), { id, task, author, line, at: Date.now() }]);
 }
 

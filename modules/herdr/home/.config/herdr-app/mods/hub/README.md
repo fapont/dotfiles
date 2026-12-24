@@ -43,8 +43,8 @@ at once; a finished turn waits in the Queue silently.
 ## Questions of an agent
 
 A task's session asks with `astern ask` when it needs a decision (astern tells it to, at session start). The decision
-waits in the Queue, and my answer, given on the board, is typed in the agent's terminal as one line: `Answer to <id>
-(<question>): <answer>`.
+waits in the Queue, and my answer, given on the board, is typed in the agent's terminal as one line: `Answer to <id>,
+already recorded on the task (<question>): <answer>`.
 
 - To the terminal of the session that asked (its `claude.session` label), else to the task's agent.
 - Never at a permission prompt, which the line would answer: kept, and sent once the agent is not blocked (checked every 5 s).
