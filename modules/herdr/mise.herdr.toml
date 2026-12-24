@@ -30,8 +30,16 @@ root = "herdr/home"
 # herdr skill, release-matched: regenerated from the installed binary on every
 # bootstrap, so it follows herdr updates.
 [bootstrap.hooks.post-tools]
-description = "Install herdr-core, regenerate the herdr skill"
+description = "Remove old astern versions, install herdr-core, regenerate the herdr skill"
 run = '''
+# A session opened before an update has the old astern's folder first on its PATH, and a newer daemon refuses that
+# one: with the folder gone, the PATH falls through to mise's shim, the new version.
+astern="github:fapont/astern"
+now=$(mise current "$astern" 2>/dev/null)
+installed=$(mise ls --installed --json "$astern" 2>/dev/null | jq -r '.[].version')
+if printf '%s\n' "$installed" | grep -qxF "$now"; then
+  for v in $(printf '%s\n' "$installed" | grep -vxF "$now"); do mise uninstall "$astern@$v" || true; done
+fi
 [ -x "$HOME/.local/bin/herdr-core" ] || curl -fsSL https://releases.herdr.dev/core/install.sh | sh
 command -v herdr >/dev/null || exit 0
 skill="$HOME/.agents/skills/herdr"
