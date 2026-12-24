@@ -147,7 +147,7 @@ test("cards: Start and Drop run astern, not the hub session; Drop takes a second
   assert.ok(w.calls.some((a) => a[0] === "move" && a[2] === "in_progress"));
 });
 
-test("activity: the list comes from `astern timeline`; an older astern is one plain line", async () => {
+test("activity: draws a line per actor over the list, from `astern timeline`; an older astern is one plain line", async () => {
   // Given
   const w = world({ id: "t-1", title: "x", status: "in_progress", repos: [], links: [] });
   w.focused = () => ({ space: "sp1" });
@@ -170,6 +170,6 @@ test("activity: the list comes from `astern timeline`; an older astern is one pl
   view.loadActivity(cx, true);
   await Promise.all(work);
   // Then
-  for (const text of ["Turn", "5 out", "PR opened", "k#7"]) assert.ok(read.includes(text), text);
+  for (const text of ["Me", "Agent", "Routines", "GitHub", "○", "Turn", "5 out", "PR opened", "k#7"]) assert.ok(read.includes(text), text);
   assert.deepEqual(shows(), ["The activity needs astern 0.0.11."]);
 });

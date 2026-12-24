@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { theme, focused, layout, run, setShared, shared, notify } from "herdr";
-import { ago, prState, commentsMessage, bulletsUnder, isTaskPr, checkSummary, jiraKeys, errorLine, activity } from "./logic.js";
+import { ago, prState, commentsMessage, bulletsUnder, isTaskPr, checkSummary, jiraKeys, errorLine, activity, timeline } from "./logic.js";
 import { data, agentOf, taskOfSpace, reviewComments, prChecks, say, prsOf, sh, open as openUrl } from "./data.js";
 import { find } from "./side.js";
 import { button, chip, link, tint, GLYPH, lines, mono } from "./ui.js";
@@ -80,6 +80,31 @@ export const panel = {
     });
   },
 
+  // One line per actor over the same columns, scrolling sideways.
+  timelineDrawing() {
+    const t = theme();
+    const { earlier, columns, lines: actors } = timeline(this.log.entries, Date.now());
+    if (!columns.length) return [];
+    const color = { work: t.working, run: t.accent, wait: t.muted };
+    const tone = { failed: t.blocked, woken: t.accent };
+    const cell = (px) => div().w(px).h(16).flex_none().flex().items_center().justify_center();
+    const draw = (c, i) => cell(columns[i].px)
+      .when(Boolean(c.bar) && !c.glyph, (el) => el.child(div().w_full().h(c.bar === "wait" ? 3 : 12).bg(c.bar === "wait" ? tint(color.wait, "55") : color[c.bar])))
+      .when(Boolean(c.glyph), (el) => el.when(Boolean(c.bar), (e) => e.bg(tint(color[c.bar], "44"))).child(div().text_color(tone[c.tone] ?? t.foreground).child(c.glyph)));
+    const rows = [
+      h_flex().h(16).children(columns.map((c) => cell(c.px).text_size(9).text_color(t.dim).child(c.label))),
+      ...actors.map((line) => h_flex().h(16).children(line.cells.map(draw))),
+    ];
+    return [
+      ...(earlier ? [div().pb(2).text_size(11).text_color(t.dim).child(`${earlier} earlier entries are only in the list.`)] : []),
+      h_flex().flex_none().gap(8).pb(8).mb(6).border_b(1).border_color(t.border).text_size(11)
+        .child(v_flex().flex_none().w(52).text_color(t.muted).child(div().h(16)).children(actors.map((line) => div().h(16).child(line.name))))
+        // Room under the lines for the scrollbar.
+        .child(h_flex().id("tl-scroll").flex_1().min_w(0).h(92).items_start().overflow_x_scrollbar()
+          .child(v_flex().flex_none().children(rows))),
+    ];
+  },
+
   activityList() {
     const t = theme();
     if (this.log?.old) return [div().text_color(t.dim).child("The activity needs astern 0.0.11.")];
@@ -87,7 +112,7 @@ export const panel = {
     const icon = { turn: "▶", wait: "…", run: "↻", decision: "◇", move: "→", lesson: "✎", report: "≡", woken: "↯", pr: "⑂", end: "×" };
     // A refresh that failed keeps the rows, and says they may be old.
     const stale = this.log.error ? [div().pb(4).text_size(12).text_color(t.blocked).child(this.log.error)] : [];
-    return [...stale, ...this.log.rows.map((e) => h_flex().gap(8).items_start().py(4).text_size(12)
+    return [...stale, ...this.timelineDrawing(), ...this.log.rows.map((e) => h_flex().gap(8).items_start().py(4).text_size(12)
       .child(div().w(12).flex_none().text_color(e.failed ? t.blocked : t.dim).child(icon[e.type]))
       .child(v_flex().flex_1().min_w(0)
         .child(h_flex().gap(6).child(div().child(e.times > 1 ? `${e.title} ×${e.times}` : e.title))

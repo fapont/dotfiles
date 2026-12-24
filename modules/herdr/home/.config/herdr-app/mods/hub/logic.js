@@ -498,6 +498,48 @@ export function activity(entries, now = Date.now()) {
   return rows;
 }
 
+// ---- The drawing ----
+export const LINES = ["Me", "Agent", "Routines", "GitHub"];
+const MIN_PX = 10, MAX_PX = 120, GLYPH_PX = 16;
+// The square root keeps a night from crushing the rest: 1 min is 10px, 1 h 62px, 3 h 45 the cap.
+const widthOf = (ms) => 8 * Math.sqrt(ms / 60_000);
+const standsFor = (ms) => (ms < 48 * 3_600_000 ? `${Math.round(ms / 3_600_000)} h` : `${Math.round(ms / 86_400_000)} d`);
+
+// The last `max` entries as columns, cut at every start, end and point: { earlier, columns: [{ px, label }],
+// lines: [{ name, cells: [{ bar, glyph, tone }] }] }, one cell per column. A time with points has a column of its
+// own before the interval that follows it, so two points never share a place, however close; points of one line at
+// the very same time widen that column.
+export function timeline(entries, now, max = 60) {
+  const all = shownEntries(entries, now);
+  const list = all.slice(-max);
+  const times = [...new Set(list.flatMap((e) => (e.what.bar ? [e.at, e.end] : [e.at])))].sort((a, b) => a - b);
+  const columns = [], lines = LINES.map((name) => ({ name, cells: [] }));
+  const spans = list.filter((e) => e.what.bar);
+  const column = (px, label, covers, points = []) => {
+    columns.push({ px, label });
+    lines.forEach((line, n) => {
+      const bars = spans.filter((e) => LINE_OF[e.actor] === n && covers(e)).map((e) => e.what.bar);
+      const here = points.filter((e) => LINE_OF[e.actor] === n);
+      line.cells.push({ bar: bars.includes("work") ? "work" : bars[0] ?? null, glyph: here.map((e) => e.what.glyph).join(""),
+        tone: here.some((e) => e.what.failed) ? "failed" : here.some((e) => e.kind === "woken") ? "woken" : null });
+    });
+  };
+  times.forEach((from, i) => {
+    const points = list.filter((e) => !e.what.bar && e.at === from);
+    const instant = (e) => e.at === from && e.end === from;
+    if (points.length || spans.some(instant)) {
+      const most = Math.max(1, ...LINES.map((_, n) => points.filter((e) => LINE_OF[e.actor] === n).length));
+      column(GLYPH_PX * most, "", (e) => instant(e) || (e.at <= from && from < e.end), points);
+    }
+    const to = times[i + 1];
+    if (to === undefined) return;
+    const cut = widthOf(to - from) > MAX_PX;
+    column(Math.round(Math.min(MAX_PX, Math.max(MIN_PX, widthOf(to - from)))), cut ? standsFor(to - from) : "",
+      (e) => e.at <= from && e.end >= to);
+  });
+  return { earlier: all.length - list.length, columns, lines };
+}
+
 // Printed by a login shell's command before its own work: what stderr held until then is the shell's startup noise.
 export const RUN_MARK = "--hub-run--";
 

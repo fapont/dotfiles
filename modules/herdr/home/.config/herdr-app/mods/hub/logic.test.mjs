@@ -704,6 +704,48 @@ test("activity: a turn holds the wait after it; its tokens show when its cost is
   ]);
 });
 
+// One string per line: "#" work, "." wait, "=" run, a glyph, or a space, one character a column.
+const drawn = (g) => g.lines.map((l) => l.cells.map((c) => c.glyph || { work: "#", wait: ".", run: "=" }[c.bar] || " ").join(""));
+const MIN = 60_000, HOUR = 60 * MIN;
+
+test("timeline: a column per point and per interval, one cell per line; a night is capped and says so", async () => {
+  const { timeline } = await import("./logic.js");
+  const g = timeline([
+    entry(0, "captured"),
+    entry(MIN, "turn", { session: "s" }, "agent", 16 * MIN),
+    entry(16 * MIN, "wait", { session: "s" }, "agent", 14 * HOUR + 16 * MIN),
+    entry(16 * MIN, "asked", {}, "agent"),
+    entry(14 * HOUR + 16 * MIN, "turn", { session: "s" }, "agent", null),
+  ], 14 * HOUR + 17 * MIN);
+  assert.deepEqual(drawn(g), ["+     ", "  #?.#", "      ", "      "]);
+  assert.deepEqual(g.columns.map((c) => [c.px, c.label]), [[16, ""], [10, ""], [31, ""], [16, ""], [120, "14 h"], [10, ""]]);
+});
+
+test("timeline: close points keep their own places, a wake its mark; the last entries only", async () => {
+  const { timeline } = await import("./logic.js");
+  const g = timeline([entry(0, "captured"), entry(1, "woken", {}, "board"), entry(1, "asked", {}, "agent"), entry(2, "answered")], 3);
+  assert.deepEqual(drawn(g), ["+   ◆", "  ↯?  ", "     ", "     "]);
+  assert.deepEqual([g.columns[2].px, g.lines[1].cells[2].tone], [32, "woken"]);
+  const long = timeline(Array.from({ length: 75 }, (_, i) => entry(i, "held")), 80);
+  assert.deepEqual([long.earlier, long.lines[0].cells.filter((c) => c.glyph).length], [15, 60]);
+});
+
+test("timeline: an open run goes up to now; a turn left without end before another takes no time", async () => {
+  const { timeline } = await import("./logic.js");
+  const g = timeline([
+    entry(0, "turn", { session: "s" }, "agent", null),
+    entry(MIN, "turn", { session: "s" }, "agent", 2 * MIN),
+    entry(3 * MIN, "run", { name: "fix" }, "routine", null),
+  ], 4 * MIN);
+  assert.deepEqual(drawn(g), ["     ", "# #  ", "    =", "     "]);
+});
+
+test("PRs match a task by a whole Jira key, in any case", () => {
+  const holds = (title, branch = "") => isTaskPr({ jira: "AB-1" }, { title, branch });
+  assert.deepEqual(["AB-12 x", "XAB-1 x", "AB-1 x", "[AB-1] x", "ab-1: x"].map((s) => holds(s)), [false, false, true, true, true]);
+  assert.deepEqual(["feat/ab-1_x", "feat/ab-12", "xab-1"].map((b) => holds("y", b)), [true, false, false]);
+});
+
 test("activity: a typed answer is shown; a routine's run never hides the board's under its name", async () => {
   const { activity } = await import("./logic.js");
   assert.equal(activity([entry(1, "answered", { decision: "d-1", text: "another folder" })])[0].title, "Answered: another folder");
