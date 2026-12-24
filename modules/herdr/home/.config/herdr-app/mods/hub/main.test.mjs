@@ -13,6 +13,26 @@ registerHooks({
   load: (url, context, next) => (url.startsWith("stub:") ? { format: "module", source: STUBS[url.slice(5)], shortCircuit: true } : next(url, context)),
 });
 
+test("brief tab: the task's last report is read, only when there is one", async () => {
+  // Given
+  let shown = { brief: "B", report: { text: "**Done**: it" } };
+  const store = { "hub.data": { tasks: [{ id: "t-1", herdr: "sp1" }] }, "hub.bin": {} };
+  globalThis.herdrWorld = { home: () => "/home/u", shared: (k) => store[k], setShared: (k, v) => (store[k] = v), focused: () => ({ space: "sp1" }),
+    exec: async (cmd) => ({ code: 0, stdout: cmd === "zsh" ? "" : JSON.stringify(shown), stderr: "" }) };
+  const { default: Hub } = await import("./main.js");
+  const view = new Hub();
+  const read = async () => {
+    view.loadBrief({ spawn: (f) => f({ notify() {} }) }, true);
+    await new Promise((r) => setImmediate(r));
+    return view.docs.report;
+  };
+  view.docs = {};
+  // Then
+  assert.equal(await read(), "**Done**: it");
+  shown = { brief: "B", report: null };
+  assert.equal(await read(), undefined);
+});
+
 test("routines: a pull request's event carries its task to the run", async () => {
   // Given: one routine on ci-failed, a PR that was green, a task on its branch
   const runs = [];

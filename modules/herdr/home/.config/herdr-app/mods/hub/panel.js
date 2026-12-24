@@ -32,7 +32,7 @@ export const panel = {
     if (this.view === "comments") cx.timer.every(60_000, (cx) => this.loadComments(cx, true));
   },
 
-  // The task's brief, and its handoff while it was on hold.
+  // The task's brief, its handoff while it was on hold, and its last report.
   loadBrief(cx, again) {
     const task = taskHere();
     if (!again && this.docsFor === task?.id) return;
@@ -44,7 +44,7 @@ export const panel = {
       let docs;
       try {
         const shown = JSON.parse(r.stdout);
-        docs = { brief: shown.brief, handoff: shown.on_hold?.note };
+        docs = { brief: shown.brief, handoff: shown.on_hold?.note, report: shown.report?.text };
       } catch {
         if (again && this.docs.brief) return; // one failed poll keeps what is shown
         docs = { brief: `Could not read the brief: ${errorLine(r)}` };
@@ -157,7 +157,8 @@ export const panel = {
     const task = taskHere();
     this.loadBrief(cx);
     if (!task) return this.emptyPanel("hub-brief", data()?.notice ?? "No hub task in this space.");
-    const docs = [["brief", "Brief"], ["handoff", "Handoff"], ["activity", "Activity"]].filter(([k]) => k !== "handoff" || this.docs[k]);
+    const docs = [["brief", "Brief"], ["handoff", "Handoff"], ["report", "Report"], ["activity", "Activity"]]
+      .filter(([k]) => !["handoff", "report"].includes(k) || this.docs[k]);
     const doc = this.doc === "activity" || this.docs[this.doc] ? this.doc : "brief";
     if (doc === "activity") this.loadActivity(cx);
     return v_flex().id("hub-brief").size_full().bg(t.chrome).text_color(t.foreground)
