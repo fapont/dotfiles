@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, Popup } from "gpui-base";
 import { agents, terminals, spaces, focused, theme, shared, layout, run } from "herdr";
-import { ago } from "./logic.js";
+import { ago, pointerOn } from "./logic.js";
 import { data, allAgents, needs, queue, ask, prsOf, changedAt, dismiss, say, press, show, focusAgent, SHOWN, runsOf } from "./data.js";
 import { GLYPH, heading, lines, tint } from "./ui.js";
 
@@ -85,7 +85,7 @@ export const side = {
     if (input) this.replyFor[slot] = a.address;
     return v_flex().id(`need-${a.address}`).w(320).gap(6).p(10).rounded(8).text_color(t.foreground)
       .bg(t.popover).border_1().border_color(tint(t.blocked, "88"))
-      .on_hover((h, cx) => this.hoverNeed("card", h, cx))
+      .on_hover((h, cx) => this.hoverNeed("card", a.address, h, cx))
       .child(h_flex().gap(6).items_start()
         .child(div().text_color(t.blocked).child(blocked ? "✋" : this.mark(a)))
         .child(div().flex_1().min_w(0).text_size(12).child(question))
@@ -106,9 +106,9 @@ export const side = {
   },
 
   // The question card follows the hovered row at once, and closes shortly after the pointer leaves row and card.
-  hoverNeed(part, hovered, cx, address) {
-    this.needIn = { ...this.needIn, [part]: hovered };
-    if (hovered && address) this.needOpen = address;
+  hoverNeed(part, address, hovered, cx) {
+    this.needIn = pointerOn(this.needIn ?? {}, part, address, hovered);
+    if (hovered) this.needOpen = address;
     if (!hovered) cx.timer.after(120, (cx) => {
       if (this.needIn.row || this.needIn.card) return;
       this.needOpen = null;
@@ -125,6 +125,8 @@ export const side = {
     const all = agents();
     const waiting = new Set(needs().map((a) => a.address));
     this.replySlot = 0;
+    // Answered or dismissed with the pointer on it: its card goes, and no hover-out comes.
+    if (this.needOpen && !waiting.has(this.needOpen)) { this.needOpen = null; this.needIn = {}; }
     const agentRow = (a) => {
       const pr = prsOf(d?.tasks.find((x) => x.herdr === a.space), d)[0];
       const since = changedAt(a);
@@ -143,7 +145,7 @@ export const side = {
       // A Popup opens below or above its trigger: margins move the card to the row's right, top-aligned
       // with it, its left edge over the row's end so the pointer reaches it without a gap.
       // ponytail: offsets assume the 330px sidebar and these row heights; measure if either changes.
-      return Popup.new(`pop-${a.address}`, row.on_hover((h, cx) => this.hoverNeed("row", h, cx, a.address))).anchor("top_left")
+      return Popup.new(`pop-${a.address}`, row.on_hover((h, cx) => this.hoverNeed("row", a.address, h, cx))).anchor("top_left")
         .when(this.needOpen === a.address, (el) => el.content(div().ml(SIDEBAR_W - 22 - 30).mt(pr ? -42 : -26).child(this.needBody(a))));
     };
     return v_flex().id("hub-spaces").size_full().overflow_y_scrollbar().px(10).pb(10).bg(t.chrome).text_color(t.foreground)

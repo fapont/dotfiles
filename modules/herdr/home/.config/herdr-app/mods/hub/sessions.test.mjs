@@ -18,7 +18,7 @@ const EL = `const el = () => new Proxy({ held: [] }, { get: (o, k, me) => (k ===
 }) });`;
 const STUBS = { herdr: herdr.map((n) => `export const ${n} = (...a) => globalThis.herdrWorld.${n}?.(...a);`).join("\n"),
   "gpui-kit": `${EL} export class View {} export const div = el;`, "gpui-base": `${EL} export const h_flex = el, v_flex = el, InputState = { new: () => ({ value: () => "", set_value() {}, on() {} }) },
-    Input = { new: () => el() }, TextView = { markdown: () => el() }, Popup = 0;` };
+    Input = { new: () => el() }, TextView = { markdown: () => el() }, Popup = { new: () => el() };` };
 registerHooks({
   resolve: (s, context, next) => (s in STUBS ? { url: `stub:${s}`, shortCircuit: true } : next(s, context)),
   load: (url, context, next) => (url.startsWith("stub:") ? { format: "module", source: STUBS[url.slice(5)], shortCircuit: true } : next(url, context)),
@@ -26,9 +26,9 @@ registerHooks({
 globalThis.herdrWorld = { home: () => "/home/u" }; // read as data.js loads
 const hub = await import("./data.js");
 const { pages } = await import("./pages.js");
-const { counts } = await import("./side.js");
+const { counts, side } = await import("./side.js");
 const { default: Hub } = await import("./main.js");
-const { sessionAgent, sessionArgv, queueOf } = await import("./logic.js");
+const { sessionAgent, sessionArgv, queueOf, lessonsPrompt } = await import("./logic.js");
 
 const ok = (v = "") => ({ code: 0, stdout: typeof v === "string" ? v : JSON.stringify(v), stderr: "" });
 const tick = () => new Promise((r) => setTimeout(r, 10));
@@ -266,4 +266,72 @@ test("a session with no task runs the agent itself, a prompt starting with / or 
     const r = start(sessionArgv("", "", prompt).slice(1));
     assert.deepEqual([r.code, r.claude, r.astern], [0, got, null], r.err);
   }
+});
+
+test("Explain: a session of its own per closed task, peeked at, outside astern exec so that the task gets nothing", async () => {
+  // Given
+  const w = world();
+  // When
+  await hub.openSession("lessons", "t-1", lessonsPrompt("t-1"));
+  await hub.openSession("lessons", "t-1", lessonsPrompt("t-1"));
+  // Then
+  assert.equal(runs(w).length, 1);
+  const [run] = runs(w);
+  assert.ok(run.includes("hub.session=lessons") && run.includes("hub.task=t-1"));
+  assert.deepEqual(run.slice(-3), ["", "", lessonsPrompt("t-1")]);
+  assert.equal(sessionAgent(w.terms[0]).title, "Lessons t-1");
+});
+
+test("lessons' row: Explain without unfolding it; unfolded, the task's last report", async () => {
+  // Given
+  const w = world();
+  const decision = (more) => ({ id: "d-1", task: "t-1", task_title: "x", key: "keep", state: "open", options: ["a"], multi: true, question: "?", asked_at: 1, ...more });
+  const exec = w.exec;
+  w.exec = async (cmd, args) => (cmd === "astern" && args[0] === "show" ? ok({ brief: "the brief", report: { text: "the report" } }) : exec(cmd, args));
+  const view = Object.create(pages);
+  view.initPages();
+  const row = (decisions) => { w.store["hub.data"] = { tasks: [], mine: [], decisions }; return view.renderQueue(cx); };
+  // Then
+  assert.equal(find(row([decision({ key: "other" })]), "Explain"), undefined);
+  find(row([decision()]), "Explain").click(null, cx);
+  await tick();
+  assert.ok(runs(w)[0]?.includes("hub.session=lessons"));
+  texts(row([decision()])).find((e) => e.click && texts(e).includes("t-1 x")).click(null, cx);
+  await tick();
+  assert.equal(view.reports["t-1"], "the report");
+  row([decision()]);
+});
+
+test("question card: it closes once the pointer left, also after one that went away under the pointer", () => {
+  // Given: two agents that ask, and timers run by hand
+  const ask = (a) => ({ "hub.ask": "❓ which?", "hub.session": undefined, a });
+  const w = world([{ address: "t2", labels: ask() }, { address: "t3", labels: ask() }]);
+  w.agents = () => ["t2", "t3"].map((address) => ({ address, status: "idle", seq: 1, space: "sp1" }));
+  w.store["hub.data"] = { tasks: [], mine: [], decisions: [] };
+  const later = [];
+  const cx = { notify() {}, timer: { after: (_ms, f) => later.push(f) } };
+  const view = Object.assign(Object.create(side), { replyPool: [], replyFor: [] });
+  const settle = () => { while (later.length) later.shift()(cx); view.renderSpaces(); return view.needOpen ?? null; };
+  // From the row to its card, then out
+  view.hoverNeed("row", "t2", true, cx);
+  view.hoverNeed("card", "t2", true, cx);
+  view.hoverNeed("row", "t2", false, cx);
+  assert.equal(settle(), "t2");
+  view.hoverNeed("card", "t2", false, cx);
+  assert.equal(settle(), null);
+  // To the next row, whose entry may come before the exit from the first
+  view.hoverNeed("row", "t2", true, cx);
+  view.hoverNeed("row", "t3", true, cx);
+  view.hoverNeed("row", "t2", false, cx);
+  assert.equal(settle(), "t3");
+  view.hoverNeed("row", "t3", false, cx);
+  assert.equal(settle(), null);
+  // Answered on the card: it goes at once with no hover-out, and the next card still closes
+  view.hoverNeed("card", "t2", true, cx);
+  w.terms[0].labels["hub.ask"] = "";
+  assert.equal(settle(), null);
+  view.hoverNeed("row", "t3", true, cx);
+  assert.equal(settle(), "t3");
+  view.hoverNeed("row", "t3", false, cx);
+  assert.equal(settle(), null);
 });

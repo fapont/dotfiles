@@ -827,7 +827,7 @@ export async function withdrawDecision(decision) {
   await reloadTasks();
 }
 
-// ---- Board sessions (README, "Board sessions"): one live herdr-core terminal per kind, per task for a spec ----
+// ---- Board sessions (README, "Board sessions"): one live herdr-core terminal per kind, per task for a spec or lessons ----
 // How long a start stands for its terminal, until terminals() lists it: a second click starts nothing.
 const STARTING_MS = 30_000;
 const starting = () => shared("hub.starting") ?? {};
@@ -845,7 +845,8 @@ async function session(kind, task, prompt) {
   const at = Date.now();
   setStarting(key, { at });
   try {
-    const argv = sessionArgv(task, await setting("start_claude"), prompt);
+    // The one that explains lessons is not work on its closed task, which would then get lessons and a cost of it.
+    const argv = sessionArgv(kind === "lessons" ? "" : task, await setting("start_claude"), prompt);
     if (!argv) throw new Error(`Not a task: ${task}`);
     const r = await must(sh("hc", ["run", "--bg", "--no-parent", "--no-notify", "--json", "--label", `hub.session=${kind}`,
       ...(task ? ["--label", `hub.task=${task}`] : []), "--cwd", await workFolder(), "--", ...argv]));

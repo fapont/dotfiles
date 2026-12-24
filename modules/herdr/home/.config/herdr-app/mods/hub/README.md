@@ -165,6 +165,9 @@ for, and if the move fails the space stays. Then, in the background:
 
 Unfolded, a `keep` question (from either) takes a lesson of my own: Enter records it (`astern learn`), withdraws the
 question and asks it again with it, ticked; the other ticks stay. A lesson astern refuses (too long) stays in the field.
+Under it, the task's last report, else its brief. **Explain** opens a board session that reads the task, its pull
+requests and the transcripts its lessons come from, says for each what happened and whether to keep it, then takes my
+questions; I still tick and send on the board.
 While astern fails to give the lessons or to take the question, the board says so and tries again at each refresh.
 Lessons need astern 0.0.6: with an older one Done starts `close` as before, and there is no field. Sessions may run
 `astern learn` without asking (`modules/agents/claude/settings.d/10-permissions.json`).
@@ -299,18 +302,18 @@ small `hub-routine.*` folder in the temporary folder. The rail's `↻` does not 
 
 ## Board sessions
 
-Triage and Spec are conversations, each in a session of its own: a herdr-core terminal with **no space** (so not in
-Spaces), labelled `hub.session=triage|spec|hub` (a spec also `hub.task=<id>`), in `~/.hub/work`. Its command is
+Triage, Spec and Explain (lessons) are conversations, each in a session of its own: a herdr-core terminal with **no space** (so not in
+Spaces), labelled `hub.session=triage|spec|lessons|hub` (a spec and lessons also `hub.task=<id>`), in `~/.hub/work`. Its command is
 `start_claude` of `~/.hub/state.yaml` (default `claude`) from `zsh -lic`, under fnox when there is one, its first prompt
-the last argument; a spec runs under `astern exec <id>`, so its cost counts for the task.
+the last argument; a spec runs under `astern exec <id>`, so its cost counts for the task. Explain does not: its task is closed.
 
 - **Triage** (board, palette) sends `/hub triage`; **Spec** (a captured card) `Spec <id> with the hub skill`; `hub` takes
   the palette's status and session, Resume, Hold, and Done, Start and Drop with an old astern.
-- One live session per kind, per task for a spec: the button **peeks** at it over the current tab (closing the peek leaves
+- One live session per kind, per task for a spec or lessons: the button **peeks** at it over the current tab (closing the peek leaves
   it running), and starts one only when none lives. A live Triage or Spec gets nothing typed by the button.
 - It waits in the Queue like any agent (permission, `⛔`, question, finished turn), counts in the badge and status bar,
   and `⌘J` walks it. **Open** peeks, and a finished turn then leaves the Queue. The Stop hook's notification is named
-  Triage / Spec `<id>` / Hub, and its click peeks.
+  Triage / Spec `<id>` / Lessons `<id>` / Hub, and its click peeks.
 - The Tasks page lists the live ones with **Open** and **End** (two clicks; the Queue row has it too): `hc kill`, then the
   terminal and its handoff are removed. One that ends by itself is removed the same way at the next refresh.
 - Peek's **keep** puts it in a tab: it is then an agent of that space.
