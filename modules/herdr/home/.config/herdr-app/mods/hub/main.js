@@ -11,7 +11,7 @@
 import { View } from "gpui-kit";
 import { agents, focused, setShared, shared, setBadge, notify, props, checking, window, nextCommand, layout, run, hc as hcRun } from "herdr";
 import { isTaskPr, prActions, breaks, parseOptions, ago, nextRun, prEvents, routinesFor, keepTasks, pollEvery, taskOfPr, WAKE_WHY } from "./logic.js";
-import { fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, openSession, cleanSessions, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, settleDecisions, settleAsks, settleAnswers, pollFollowups, sh, KEEP_RUNS } from "./data.js";
+import { fetchData, data, needs, queue, ask, agentOf, agentForPr, prsOf, say, hub, openSession, cleanSessions, show, focusAgent, open, runRoutine, readRuns, recordRun, readAgentBranches, reloadTasks, settleRepos, settleDecisions, settleAsks, settleAnswers, pollFollowups, sh, KEEP_RUNS, recordSteps } from "./data.js";
 import { CI, REVIEW } from "./ui.js";
 import { side, centerPage, counts, find } from "./side.js";
 import { pages } from "./pages.js";
@@ -68,6 +68,7 @@ class Hub extends View {
       await settleDecisions();
       await settleAsks();
       await cleanSessions();
+      await recordSteps(d);
     });
   }
 

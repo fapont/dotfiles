@@ -268,6 +268,40 @@ export function nextRun(when, from) {
   return null;
 }
 
+// ---- A pull request's steps, recorded on its task with GitHub's own dates ----
+export const PR_STEPS = `query($url: URI!) { resource(url: $url) { ... on PullRequest { createdAt
+  timelineItems(last: 100, itemTypes: [READY_FOR_REVIEW_EVENT, PULL_REQUEST_REVIEW, MERGED_EVENT, CLOSED_EVENT]) { nodes { __typename
+    ... on ReadyForReviewEvent { createdAt } ... on PullRequestReview { state submittedAt } ... on MergedEvent { createdAt } ... on ClosedEvent { createdAt } } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+    ... on CheckRun { conclusion completedAt } ... on StatusContext { state createdAt } } } } } } } } } }`;
+const RED = ["FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE"];
+const REVIEW_STEP = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested" };
+
+// astern's `pull_request` facts from PR_STEPS' answer. ci_failed: when the head commit's first check failed.
+export function prSteps(url, pr) {
+  const events = pr.timelineItems.nodes;
+  // A merge closes the PR too, at the same second.
+  const merges = new Set(events.filter((e) => e.__typename === "MergedEvent").map((e) => e.createdAt));
+  const red = (pr.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [])
+    .filter((c) => RED.includes(c.conclusion ?? c.state)).map((c) => c.completedAt ?? c.createdAt).sort()[0];
+  const step = (name, at) => (name && at ? [{ fact: "pull_request", url, step: name, at: Date.parse(at) }] : []);
+  return [...step("opened", pr.createdAt), ...step("ci_failed", red), ...events.flatMap((e) =>
+    e.__typename === "ReadyForReviewEvent" ? step("ready", e.createdAt)
+    : e.__typename === "PullRequestReview" ? step(REVIEW_STEP[e.state], e.submittedAt)
+    : e.__typename === "MergedEvent" ? step("merged", e.createdAt)
+    : merges.has(e.createdAt) ? [] : step("closed", e.createdAt))];
+}
+
+// The tasks' PRs that changed since their steps were recorded: [{ url, task, key }]. `recorded`: { url: key }.
+// A check that fails does not touch a PR's updatedAt, so its CI state is part of the key.
+export function stepsDue(d, recorded) {
+  return [...d.mine, ...d.merged, ...(d.unmerged ?? [])].flatMap((pr) => {
+    const task = taskOfPr(d, pr)?.id;
+    const key = `${task} ${pr.updated} ${pr.ci ?? ""}`;
+    return task && recorded[pr.url] !== key ? [{ url: pr.url, task, key }] : [];
+  });
+}
+
 // What changed on GitHub between two fetches, as routine events: [{ event, pr }]. `prev` and `next` hold
 // mine (my open PRs), merged (my merged PRs) and reviews (PRs asking my review). No prev: no events.
 export function prEvents(prev, next) {

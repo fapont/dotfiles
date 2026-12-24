@@ -67,6 +67,11 @@ nothing. Figures and names only: no message, comment, title or check name.
   `answer d-012`, or `review` (my diff comments). That covers PR watch, a PR card's button, an answer, and the right
   panel's review comments and diff review. A sidebar reply and `/hub …` commands are mine: no wake. A record that fails
   is dropped, and never holds the message.
+- **Pull request steps** of the PRs of open and recently done tasks, with GitHub's own dates, so what happened while
+  the board was closed is recorded too: `opened`, `ready` (only for a PR opened as a draft), `changes_requested`,
+  `approved`, `merged`, `closed` (without merging), `ci_failed` (when the first check of the head commit failed). Asked
+  of GitHub at a refresh, 5 PRs at most, only for one whose `updatedAt` or CI state changed since it was recorded
+  (shared state `hub.recorded`). astern keeps the same step and date once.
 
 ## Tasks page
 

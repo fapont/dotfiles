@@ -4,6 +4,7 @@ import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, n
 import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, isOwned, keepTasks, foldersOf, NO_REPO,
   PR_URL, ticketToClose, closeQuestion, isCloseQuestion, actionsDue, followupState, doneWarning, mcpTools, KEEP_TOOLS,
   byAgent, chosen, wantsAction, keepPrompt, ticketPrompt, runArgs, closeArgs, routineArgs, isRoutineRun,
+  PR_STEPS, prSteps, stepsDue,
   keepOptions, KEEP_QUESTION, MAX_OPTIONS, oneLine, JIRA_KEY, dropQuestion, isRepo, branchName, withWhenDone, treeArgs, treeOf,
   sessionArgv, startTicketPrompt, sessionAgent, turnOf } from "./logic.js";
 
@@ -47,6 +48,7 @@ const query = (weekAgo) => `{
   open: search(query: "is:pr is:open author:@me archived:false", type: ISSUE, first: 100) { nodes { ... on PullRequest { ${PR}
     reviewDecision mergeable mergeQueueEntry { position state } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } reviewThreads(first: 100) { nodes { isResolved } } } } }
   merged: search(query: "is:pr is:merged author:@me sort:updated-desc", type: ISSUE, first: 60) { nodes { ... on PullRequest { ${PR} mergedAt } } }
+  closed: search(query: "is:pr is:closed is:unmerged author:@me sort:updated-desc", type: ISSUE, first: 30) { nodes { ... on PullRequest { ${PR} } } }
   week: search(query: "is:pr is:merged author:@me merged:>=${weekAgo}", type: ISSUE, first: 1) { issueCount }
   reviews: search(query: "is:pr is:open review-requested:@me archived:false sort:updated-desc", type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PR}
     author { login __typename } } } }
@@ -110,6 +112,7 @@ export async function fetchData() {
       threads: (pr.reviewThreads?.nodes ?? []).filter((t) => !t.isResolved).length,
       queue: pr.mergeQueueEntry ?? undefined })),
     merged: (g?.merged.nodes ?? []).map((pr) => ({ ...base(pr), mergedAt: Date.parse(pr.mergedAt) })),
+    unmerged: (g?.closed?.nodes ?? []).map(base),
     week: g?.week.issueCount ?? 0,
     reviews: (g?.reviews.nodes ?? []).map((pr) => ({ ...base(pr), author: pr.author?.login, bot: pr.author?.__typename === "Bot",
       direct: direct.has(pr.url) })),
@@ -216,6 +219,27 @@ export async function say(terminal, text, wake) {
   if (r.code !== 0) notify({ title: `hub: send to ${terminal} failed`, body: r.stderr.trim(), level: "error" });
 }
 export const press = (terminal, keys) => sh("hc", ["keys", terminal, ...keys]);
+
+// The steps of the tasks' PRs that changed, a few per refresh. What was done while the board was closed comes with
+// GitHub's dates, and astern keeps a step sent again once.
+const STEPS_PER_REFRESH = 5;
+let stepping = false;
+export async function recordSteps(d) {
+  if (stepping || !d.gh || !d.astern || !canRecord()) return;
+  stepping = true;
+  try {
+    for (const { url, task, key } of stepsDue(d, shared("hub.recorded") ?? {}).slice(0, STEPS_PER_REFRESH)) {
+      const pr = (await json("gh", ["api", "graphql", "-f", `query=${PR_STEPS}`, "-f", `url=${url}`]).catch(() => null))?.data?.resource;
+      if (!pr) continue;
+      const code = await record(task, prSteps(url, pr)).catch(() => null);
+      if (code === 2) return;
+      // 3: refused for what it holds, which would be the same next time.
+      if (code === 0 || code === 3) setShared("hub.recorded", { ...shared("hub.recorded"), [url]: key });
+    }
+  } finally {
+    stepping = false;
+  }
+}
 
 // ---- Tasks the board writes itself: added with no agent, then defined in the background (`astern define`). ----
 async function loadTasks() {
