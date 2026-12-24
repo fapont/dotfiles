@@ -1,7 +1,9 @@
 // Data and actions shared by every hub view. The rail copy (always shown) fetches and shares;
 // the other copies only read shared("hub.data") and the live herdr state.
 import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
-import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, isOwned, keepTasks, foldersOf, NO_REPO } from "./logic.js";
+import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, isOwned, keepTasks, foldersOf, NO_REPO,
+  PR_URL, ticketToClose, closeQuestion, isCloseQuestion, actionsDue, followupState, doneWarning, mcpTools, KEEP_TOOLS,
+  byAgent, chosen, wantsAction, keepPrompt, ticketPrompt, runArgs, closeArgs } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
@@ -9,7 +11,7 @@ export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 // (where mise is activated) and shared with every copy as absolute paths. The app keeps them on disk.
 export const bin = (name) => shared("hub.bin")?.[name] ?? name;
 async function resolveBins() {
-  const r = await exec("zsh", ["-lic", 'for b in astern yq gh hc git wt; do print -r -- "$b=$(whence -p $b)"; done'], { timeout: 20_000 });
+  const r = await exec("zsh", ["-lic", 'for b in astern yq gh hc git wt herdr-app; do print -r -- "$b=$(whence -p $b)"; done'], { timeout: 20_000 });
   setShared("hub.bin", Object.fromEntries(r.stdout.split("\n").map((l) => l.split("=")).filter(([k, v]) => k && v)));
 }
 
@@ -55,11 +57,11 @@ async function addBrief(t) {
   t.brief = briefs.get(key);
 }
 
-// The tasks and their repo questions, from the astern CLI; astern: false and why when it is missing or fails.
+// The tasks and their questions, from the astern CLI; astern: false and why when it is missing or fails.
 async function fetchTasks() {
   const tasksAt = Date.now();
   try {
-    const [list, asked] = await Promise.all([json("astern", ["list", "--all", "--json"]), sh("astern", ["decisions", "--key", "repo", "--json"])]);
+    const [list, asked] = await Promise.all([json("astern", ["list", "--all", "--json"]), sh("astern", ["decisions", "--json"])]);
     await Promise.all(list.filter((t) => t.status === "captured" && t.definition?.state === "done").map(addBrief));
     const all = list.map(fromAstern);
     // Exit 2, a usage error: an astern with no `decisions`. Another failure: unknown, so nothing is asked from it.
@@ -143,7 +145,7 @@ export function changedAt(a) {
 }
 
 // What waits on me (logic.queueOf): agents blocked, stuck, asking or done unseen, and my PRs ready to merge.
-export const queue = (d = data()) => queueOf(agents(), ask, shared("hub.dismissed") ?? {}, d?.mine ?? [], d?.tasks ?? [], d?.decisions ?? []);
+export const queue = (d = data()) => queueOf(agents(), ask, shared("hub.dismissed") ?? {}, d?.mine ?? [], d?.tasks ?? [], d?.decisions ?? [], followups());
 // The urgent part: agents blocked on a permission, stuck, or whose turn ended on a question.
 export const needs = () => queue().filter((x) => ["blocked", "stuck", "ask"].includes(x.kind)).map((x) => x.agent);
 // What an agent said when its turn ended, written by the Stop hook (herdr-turn.sh).
@@ -166,6 +168,7 @@ async function loadTasks() {
 export async function reloadTasks() {
   const t = await loadTasks();
   await settleRepos();
+  await settleDecisions();
   return t;
 }
 
@@ -175,6 +178,9 @@ const astern = async (...args) => {
   if (r.code !== 0) bins = null;
   return r;
 };
+
+// Answers given in the app are mine, even when it was launched from a Claude session.
+const BY_ME = "--author=board";
 
 // False when the text was not captured, so that the field gets it back.
 export async function addTask(text) {
@@ -190,18 +196,18 @@ export async function addTask(text) {
   return true;
 }
 
-// `define_claude` of state.yaml; "" without one. A file that is there but cannot be read is said.
-async function defineSetting() {
+// A key of state.yaml; "" without it. A file that is there but cannot be read is said.
+async function setting(key) {
   const file = `${home()}/.hub/state.yaml`;
-  const r = await sh("yq", ["-r", '.define_claude // ""', file]).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
+  const r = await sh("yq", ["-r", `.${key} // ""`, file]).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
   if (r.code === 0) return r.stdout.trim();
   if ((await sh("test", ["-e", file]).catch(() => null))?.code === 0)
-    notify({ title: "hub: state.yaml not read, define_claude ignored", body: errorLine(r).slice(0, 200), level: "warning" });
+    notify({ title: `hub: state.yaml not read, ${key} ignored`, body: errorLine(r).slice(0, 200), level: "warning" });
   return "";
 }
 
 export async function define(id) {
-  const args = defineArgs(id, await defineSetting());
+  const args = defineArgs(id, (await setting("define_claude")) || (await setting("agent")));
   if (!args) return;
   // The agent starts where astern is run from: my home, not wherever the app is.
   const r = await sh("zsh", args, { cwd: home(), timeout: 60_000 }).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
@@ -239,7 +245,7 @@ export async function answerRepo(decision, answer, { free = false } = {}) {
     await settleRepos();
     return false;
   }
-  const r = await astern("answer", decision.id, ...(free ? [`--text=${answer}`] : ["--", answer]));
+  const r = await astern("answer", decision.id, BY_ME, ...(free ? [`--text=${answer}`] : ["--", answer]));
   if (r.code !== 0) failed(`${decision.task}: not answered`, r);
   await reloadTasks();
   return r.code === 0;
@@ -249,8 +255,9 @@ export async function answerRepo(decision, answer, { free = false } = {}) {
 // (logic.repoSteps). No agent.
 export async function settleRepos() {
   const d = data();
-  if (!d?.astern || d.old || !d.decisions || !(d.tasks.some((t) => !t.repos.length || t.repos.some(isOwned)) || d.decisions.some((x) => x.state === "open"))) return;
-  const steps = repoSteps(d.tasks, d.decisions, await repoFolders(), d.closed);
+  const asked = d?.decisions?.filter((x) => x.key === "repo");
+  if (!d?.astern || d.old || !asked || !(d.tasks.some((t) => !t.repos.length || t.repos.some(isOwned)) || asked.some((x) => x.state === "open"))) return;
+  const steps = repoSteps(d.tasks, asked, await repoFolders(), d.closed);
   let renamed = false;
   for (const s of steps) {
     const r = s.withdraw ? await astern("withdraw", s.withdraw)
@@ -263,6 +270,266 @@ export async function settleRepos() {
   if (steps.length) await loadTasks();
   // A task left with no repo is asked at once.
   if (renamed) await settleRepos();
+}
+
+// ---- Closing a task (README, "Closing a task"): concluded and its space closed at once, then background runs. ----
+export const followups = () => shared("hub.followups") ?? [];
+const setFollowups = (f) => setShared("hub.followups", f(followups()));
+const same = (x, f) => x.task === f.task && x.name === f.name && x.why === f.why;
+export const forget = (f) => setFollowups((l) => l.filter((x) => !same(x, f)));
+const patch = (f, p) => setFollowups((l) => l.map((x) => (same(x, f) && x.at === f.at ? { ...x, ...p } : x)));
+
+const gone = (url) => Object.assign(new Error(`the linked ${url} cannot be read`), { gone: true });
+
+// The task's linked PRs that are open and not among `known`, each looked up by its URL. Throws when one's state
+// cannot be told.
+async function linkedOpenPrs(links, known) {
+  const out = [];
+  for (const url of links.filter((u) => !known.some((p) => p.url === u))) {
+    if (!PR_URL.test(url)) throw gone(url);
+    const p = await json("gh", ["pr", "view", url, "--json", "state,title,headRefName"]).catch((e) => {
+      // Deleted or not visible to me: waiting would not change it.
+      throw /Could not resolve to a/.test(e.message) ? gone(url) : e;
+    });
+    if (p.state === "OPEN") out.push({ url, title: p.title, branch: p.headRefName });
+    else if (p.state !== "MERGED" && p.state !== "CLOSED") throw new Error(`the state of ${url} cannot be told`);
+  }
+  return out;
+}
+
+// What the Done button says before its second click: an open PR, uncommitted work in the task's worktree.
+export async function closeWarning(t) {
+  const d = data();
+  let open = prsOf(t, d).length;
+  let known = d?.gh !== false;
+  if (!open) await linkedOpenPrs(t.prLinks ?? [], d?.merged ?? []).then((l) => (open = l.length), () => (known = false));
+  let dirty = false;
+  let unread = false;
+  const a = agentOf(t);
+  const g = a && (await sh("hc", ["get", a.address, "--json"]).then((r) => JSON.parse(r.stdout)).catch(() => null));
+  const cwd = g?.foreground?.cwd ?? g?.cwd;
+  unread = Boolean(a) && !cwd;
+  for (const dir of cwd ? [cwd] : t.repos.map((r) => `${home()}/Doctolib/${r}`)) {
+    const tree = await worktreeOf(dir, [t.branch]).catch(() => null);
+    const s = tree && (await sh("git", ["-C", tree, "status", "--porcelain"]).catch(() => null));
+    if (s?.code === 0) dirty ||= Boolean(s.stdout.trim());
+    else unread ||= Boolean(t.repos.length || t.branch);
+  }
+  return doneWarning(open, known, dirty || (unread ? null : false));
+}
+
+export async function closeTask(t) {
+  // An astern with no runs or questions: the hub session closes it, as before.
+  if (data()?.old) return hub(`/hub done ${t.id}`);
+  await freshBins();
+  // Read before the space goes: its terminal holds the session id.
+  const a = agentOf(t);
+  const session = a && terminals().find((x) => x.address === a.address)?.labels?.["claude.session"];
+  const prs = [...prsOf(t), ...(data()?.merged ?? []).filter((pr) => isTaskPr(t, pr))].map((pr) => pr.url);
+  // Recorded before the move: should the app quit, they still show and can be run.
+  const f = { task: t.id, name: "close", why: "closed from the board", session, prs: [...new Set([...prs, ...(t.refs ?? []).filter((u) => PR_URL.test(u))])] };
+  follow(f);
+  setUnasked((l) => [...l.filter((x) => x !== t.id), t.id]);
+  const moved = await astern("move", t.id, "concluded");
+  if (moved.code !== 0) {
+    forget(f);
+    setUnasked((l) => l.filter((x) => x !== t.id));
+    return failed(`${t.id} not closed`, moved);
+  }
+  if (t.herdr) {
+    const r = await sh("herdr-app", ["do", "space.close", JSON.stringify({ id: t.herdr, confirmed: true })])
+      .catch((e) => ({ code: 127, stderr: String(e.message ?? e) }));
+    if (r.code !== 0) failed(`${t.id} is concluded, but its space did not close`, r);
+  }
+  await loadTasks();
+  await startRun(f);
+  await settleAsks();
+}
+
+// Read afresh, before asking and again before acting: the task, who shares its ticket, my open PRs and its linked
+// ones. Throws when unknown.
+async function checkTicket(id) {
+  const [shown, open, gh] = await Promise.all([json("astern", ["show", id, "--json"]), json("astern", ["list", "--json"]),
+    json("gh", ["api", "graphql", "-f", `query={ search(query: "is:pr is:open author:@me archived:false", type: ISSUE, first: 100) { nodes { ... on PullRequest { title url headRefName } } } }`])]);
+  const task = fromAstern(shown);
+  const prs = gh.data.search.nodes.map((p) => ({ title: p.title, url: p.url, branch: p.headRefName }));
+  if (task.jira) prs.push(...await linkedOpenPrs(task.prLinks, prs));
+  return ticketToClose(task, open.map(fromAstern), prs);
+}
+
+// Closed tasks whose ticket question is still to be asked: GitHub or astern did not answer, or the app quit.
+const setUnasked = (f) => setShared("hub.unasked", f(shared("hub.unasked") ?? []));
+let asking = false;
+export async function settleAsks() {
+  if (asking) return;
+  asking = true;
+  try {
+    for (const id of shared("hub.unasked") ?? []) await askTicket(id);
+  } finally {
+    asking = false;
+  }
+}
+
+const warned = new Set();
+async function askTicket(id) {
+  const settled = () => setUnasked((l) => l.filter((x) => x !== id));
+  try {
+    const { status } = await json("astern", ["show", id, "--json"]);
+    if (status === "dropped") return settled();
+    // Not closed yet, or no longer: kept for when it is.
+    if (status !== "concluded") return;
+    const { key, why } = await checkTicket(id);
+    if (!key) {
+      settled();
+      return why && notify({ title: `${id}: ticket left open`, body: why });
+    }
+    const r = await astern("ask", id, closeQuestion(key), "--key", "close-ticket", "--option=yes", "--option=no", "--json");
+    if (r.code !== 0) return failed(`${id}: ${key} not asked`, r);
+    settled();
+    if (JSON.parse(r.stdout).differs) notify({ title: `${id}: ${key} not asked`, body: "Another question already waits under close-ticket.", level: "warning" });
+    await reloadTasks();
+  } catch (e) {
+    // Never readable: a row in the Queue, to dismiss once the ticket is seen to, or to run again once unlinked.
+    if (e.gone) {
+      settled();
+      const f = follow({ task: id, name: "ticket", why: "linked pull request" });
+      patch(f, { state: "failed", summary: `Ticket not asked: ${e.message}. Close it yourself, or unlink and run again.` });
+      return notify({ title: `${id}: ticket left open, not asked`, body: e.message.slice(0, 200), level: "warning" });
+    }
+    // Retried at every refresh: said once per reason.
+    if (warned.has(`${id} ${e.message}`)) return;
+    warned.add(`${id} ${e.message}`);
+    notify({ title: `${id}: ticket left open, not asked`, body: String(e.message ?? e).slice(0, 200), level: "warning" });
+  }
+}
+
+const follow = (f) => {
+  const entry = { ...f, at: Date.now(), state: "starting", summary: "" };
+  setFollowups((l) => [...l.filter((x) => !same(x, f)), entry]);
+  return entry;
+};
+
+// Starts a run in a terminal of its own, with no space, and follows it (pollFollowups). `f`: { task, name, why, … }.
+// Whatever asked for it is checked again here: the task still closed, the answer still a person's.
+async function startRun(f) {
+  f = follow(f);
+  const fail = (summary) => patch(f, { state: "failed", summary });
+  const drop = (title, body) => {
+    forget(f);
+    notify({ title, body, level: "warning" });
+  };
+  try {
+    if ((await json("astern", ["show", f.task, "--json"])).status !== "concluded") return drop(`${f.task}: ${f.name} not run`, "The task is not closed.");
+    let d;
+    if (f.name !== "close") {
+      d = (await json("astern", ["decisions", f.task, "--json"])).find((x) => x.id === f.why);
+      if (!d || !wantsAction(d)) return drop(`${f.task}: ${f.name} not run`, "Its question is no longer answered so.");
+      if (byAgent(d)) return drop(`${f.task}: ${f.name} not run`, "Answered by an agent: only your own answer counts.");
+    }
+    const agent = await setting("agent");
+    let args;
+    if (f.name === "close") args = closeArgs({ id: f.task, why: f.why, agent, session: f.session, prs: f.prs });
+    else {
+      let prompt, tools;
+      if (f.name === "keep") {
+        const lessons = chosen(d);
+        patch(f, { lessons });
+        tools = mcpTools((await setting("keep_tools")) || KEEP_TOOLS);
+        if (!tools.length) return fail("keep_tools in ~/.hub/state.yaml names no MCP tool.");
+        const project = await setting("keep_project");
+        if (!project) return fail("Set keep_project in ~/.hub/state.yaml: the knowledge base project the lessons go to.");
+        prompt = keepPrompt(f.task, lessons, tools, project);
+      } else {
+        const { key, why } = await checkTicket(f.task);
+        if (!key || !isCloseQuestion(d, key)) return drop(`${f.task}: ticket not closed`, why || "The answered question is not the board's.");
+        tools = mcpTools(await setting("close_ticket_tool"));
+        if (tools.length !== 1) return fail(`Set close_ticket_tool in ~/.hub/state.yaml, or close ${key} yourself.`);
+        prompt = ticketPrompt(key, tools);
+      }
+      args = runArgs({ id: f.task, name: f.name, why: f.why, agent, prompt, tools });
+    }
+    const r = await sh("hc", ["run", "--bg", "--no-parent", "--no-notify", "--rm", "--json", "--label", `hub.run=${f.name}`,
+      "--cwd", home(), "--", "zsh", ...args]);
+    if (r.code !== 0) fail(errorLine(r));
+  } catch (e) {
+    fail(String(e.message ?? e).slice(0, 200));
+  }
+}
+
+// An answer, and a "Run again", is acted on once: whoever makes its folder does it, across copies and restarts.
+const CLAIMS = () => `${home()}/.hub/claims`;
+async function claim(name) {
+  await sh("mkdir", ["-p", CLAIMS()]);
+  const dir = `${CLAIMS()}/${name}`;
+  const r = await sh("mkdir", [dir]);
+  if (r.code === 0) return true;
+  // Retried at every refresh: said once.
+  if ((await sh("test", ["-d", dir])).code !== 0 && !warned.has(dir)) {
+    warned.add(dir);
+    failed("hub: an answer was not acted on", r);
+  }
+  return false;
+}
+
+// Starts what my answers ask for, wherever they were given.
+export async function settleDecisions() {
+  const d = data();
+  if (!d?.astern || d.old || !d.decisions || !actionsDue(d.decisions, new Set()).length) return;
+  const claimed = new Set((await sh("ls", [CLAIMS()]).catch(() => null))?.stdout.split("\n"));
+  for (const { claim: name, decision: _, ...f } of actionsDue(d.decisions, claimed)) {
+    if (await claim(name)) await startRun(f);
+  }
+}
+
+export async function runAgain(f) {
+  // The ticket question kept back by a link that could not be read.
+  if (f.name === "ticket") {
+    forget(f);
+    setUnasked((l) => [...l.filter((x) => x !== f.task), f.task]);
+    return settleAsks();
+  }
+  // A close that never got as far as its ticket question asks it now. Read before claiming: a failure here must
+  // leave the button working.
+  let unasked = false;
+  try {
+    unasked = f.name === "close" && !(await json("astern", ["decisions", f.task, "--key", "close-ticket", "--json"])).length;
+  } catch (e) {
+    return notify({ title: `${f.task}: not run again`, body: String(e.message ?? e).slice(0, 200), level: "error" });
+  }
+  if (!(await claim(`again.${f.task}.${f.name}.${f.at}`))) return;
+  if (unasked) setUnasked((l) => [...l.filter((x) => x !== f.task), f.task]);
+  await startRun(f);
+  await settleAsks();
+}
+
+// How many runs are going, and where the board's own stand.
+export async function pollFollowups() {
+  if (data()?.old !== false) return;
+  const running = await json("astern", ["runs", "--running", "--json"]).catch(() => null);
+  if (running) setShared("hub.running", running.length);
+  let ended = false;
+  for (const f of followups().filter((x) => x.state !== "failed")) {
+    const runs = await json("astern", ["runs", f.task, "--json"]).catch(() => null);
+    if (!runs) continue;
+    const { state, summary } = followupState(f, runs, Date.now());
+    ended ||= state === "ok" || state === "failed";
+    if (state === "ok") forget(f);
+    else if (state !== f.state) patch(f, { state, summary });
+  }
+  if (ended) await reloadTasks();
+}
+
+export async function answerDecision(decision, answers, { free = false } = {}) {
+  const r = await astern("answer", decision.id, BY_ME, ...(free ? [`--text=${answers[0]}`] : ["--", ...answers]));
+  if (r.code !== 0) failed(`${decision.task}: not answered`, r);
+  await reloadTasks();
+  return r.code === 0;
+}
+
+export async function withdrawDecision(decision) {
+  const r = await astern("withdraw", decision.id);
+  if (r.code !== 0) failed(`${decision.task}: not withdrawn`, r);
+  await reloadTasks();
 }
 
 // Runs a /hub command in the hub's own Claude: the agent of the space named "hub", started if none.

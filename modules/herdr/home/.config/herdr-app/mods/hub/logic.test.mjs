@@ -170,7 +170,7 @@ test("astern tasks as the views read them", () => {
     links: [link("jira", "MLP-2"), link("jira_linked", "MLP-5"), link("jira_linked", "MLP-6"), link("slack", "s"), link("branch", "mlp-2-x"),
       link("session", "claude:abc"), link("session", "herdr:spOLD"), link("session", "herdr:spNEW")] });
   assert.deepEqual(t, { id: "t-002", title: "x", status: "in_progress", waiting_on: undefined, jira: "MLP-2", jira_links: ["MLP-5", "MLP-6"],
-    branch: "mlp-2-x", herdr: "spNEW", updated_at: 5, cost_usd: null, definition: undefined, brief: undefined, repos: [],
+    branch: "mlp-2-x", prLinks: [], herdr: "spNEW", updated_at: 5, cost_usd: null, definition: undefined, brief: undefined, repos: [],
     refs: ["MLP-2", "MLP-5", "MLP-6", "s", "mlp-2-x", "claude:abc", "herdr:spOLD", "herdr:spNEW"] });
   assert.equal(columnOf({ mine: [pr({ branch: "mlp-2-x", isDraft: false })], merged: [] }, t), "review");
   const held = fromAstern({ id: "t-003", title: "y", status: "in_progress", on_hold: { reason: "Bob" }, links: [] });
@@ -244,8 +244,8 @@ test("add: what to review and decide waits in the queue", async () => {
   const tasks = [{ id: "t-1", status: "captured", definition: "done", repos: [], updated_at: 2 },
     { id: "t-2", status: "ready", definition: undefined, repos: ["web"], updated_at: 1 },
     { id: "t-3", status: "captured", definition: "running", repos: [], updated_at: 1 }];
-  const decisions = [{ id: "d-1", task: "t-1", state: "open", asked_at: 9 }, { id: "d-2", task: "t-2", state: "open", asked_at: 1 },
-    { id: "d-3", task: "t-9", state: "open", asked_at: 1 }, { id: "d-4", task: "t-3", state: "answered", asked_at: 1 }];
+  const decisions = [{ id: "d-1", task: "t-1", state: "open", key: "repo", asked_at: 9 }, { id: "d-2", task: "t-2", state: "open", key: "repo", asked_at: 1 },
+    { id: "d-3", task: "t-9", state: "open", key: "repo", asked_at: 1 }, { id: "d-4", task: "t-3", state: "answered", key: "repo", asked_at: 1 }];
   assert.deepEqual(queueOf([], () => null, {}, [], tasks, decisions).map((x) => [x.kind, x.task.id]), [["decision", "t-1"], ["review", "t-1"]]);
 });
 
@@ -329,4 +329,207 @@ test("definitions are polled less once they run long; a typed answer stays with 
   assert.equal(swapDraft(drafts, "d-1", "kub", "d-2"), "");
   assert.equal(swapDraft(drafts, "d-2", "we", "d-1"), "kub");
   assert.equal(swapDraft(drafts, undefined, "kub", "d-2"), "we");
+});
+
+test("close: any other question waits on its closed task, a failed run too", async () => {
+  const { queueOf } = await import("./logic.js");
+  const decisions = [{ id: "d-1", task: "t-9", task_title: "Done one", key: "keep", state: "open", asked_at: 1 },
+    { id: "d-2", task: "t-9", key: "repo", state: "open", asked_at: 1 }, { id: "d-3", task: "t-9", task_title: "Done one", key: "unknown", state: "open", asked_at: 2 }];
+  const followups = [{ task: "t-9", name: "keep", state: "failed", at: 3 }, { task: "t-8", name: "close", state: "running", at: 1 }];
+  const items = queueOf([], () => null, {}, [], [], decisions, followups);
+  assert.deepEqual(items.map((x) => [x.kind, x.decision?.id ?? x.followup.name]), [["failed", "keep"], ["decision", "d-1"], ["decision", "d-3"]]);
+  assert.deepEqual(items[1].task, { id: "t-9", title: "Done one", repos: [] });
+});
+
+test("close: the ticket is asked only when no one else holds it and no PR is open", async () => {
+  const { ticketToClose, closeQuestion, isCloseQuestion } = await import("./logic.js");
+  const task = { id: "t-1", jira: "AB-12", jira_links: [], branch: "ab-12-x" };
+  const pr = (o) => ({ url: "u", title: "x", branch: "other", ...o });
+  assert.deepEqual(ticketToClose(task, [task], [pr()]), { key: "AB-12" });
+  assert.match(ticketToClose(task, [task, { id: "t-2", jira: "AB-12" }], []).why, /t-2/);
+  assert.match(ticketToClose(task, [{ id: "t-3", jira: "CD-1", jira_links: ["AB-12"] }], []).why, /t-3/);
+  for (const open of [pr({ title: "AB-12 fix" }), pr({ branch: "ab-12-x" })]) assert.match(ticketToClose(task, [], [open]).why, /open/);
+  assert.deepEqual(ticketToClose({ id: "t-1" }, [], []), { why: "" });
+  for (const jira of ["AB-12; rm -rf /", "ab-12", "--x"]) assert.equal(ticketToClose({ id: "t-1", jira }, [], []).key, undefined, jira);
+  const d = { question: closeQuestion("AB-12"), options: ["yes", "no"], multi: false, body: "" };
+  assert.ok(isCloseQuestion(d, "AB-12"));
+  for (const o of [{ question: "Keep this?" }, { body: "no, really" }, { multi: true }, { options: ["yes"] }]) assert.ok(!isCloseQuestion({ ...d, ...o }, "AB-12"), JSON.stringify(o));
+});
+
+test("close: what an answer starts, once", async () => {
+  const { actionsDue } = await import("./logic.js");
+  const d = (id, key, o) => ({ id, key, task: "t-1", state: "answered", closed_at: 5, answer: ["yes"], answer_text: null, ...o });
+  const all = [d("d-1", "close-ticket"), d("d-2", "close-ticket", { answer: ["no"] }), d("d-3", "close-ticket", { answer: null, answer_text: "yes" }),
+    d("d-4", "keep", { answer: ["a", "b"] }), d("d-5", "keep", { state: "open", answer: null }), d("d-6", "keep", { state: "withdrawn", answer: null }),
+    d("d-7", "repo"), d("d-8", "unknown")];
+  const due = actionsDue(all, new Set());
+  assert.deepEqual(due.map((x) => [x.claim, x.name, x.why]), [["d-1.5", "close-ticket", "d-1"], ["d-4.5", "keep", "d-4"]]);
+  assert.deepEqual(actionsDue(all, new Set(["d-1.5", "d-4.5"])), []);
+});
+
+test("close: where a run stands, and what the button warns of", async () => {
+  const { followupState, doneWarning, byAgent, chosen } = await import("./logic.js");
+  assert.deepEqual([byAgent({ closed_by: "claude:ab" }), byAgent({ closed_by: "board" }), chosen({ answer: null, answer_text: "x" })], [true, false, ["x"]]);
+  const f = { name: "keep", why: "d-1", at: 1000 };
+  const run = (o) => [{ name: "keep", why: "d-1", started_at: 1001, state: "ended", exit_code: 0, summary: "HUB-OK", ...o }];
+  const state = (o, now = 2000) => followupState(f, run(o), now);
+  assert.deepEqual(state({}), { state: "ok" });
+  assert.deepEqual(state({ state: "running" }), { state: "running" });
+  for (const summary of ["Not connected.", "I cannot say HUB-OK", "HUB-OK not reached"]) assert.deepEqual(state({ summary }), { state: "failed", summary });
+  assert.deepEqual(state({ exit_code: 2, summary: null }), { state: "failed", summary: "exit 2" });
+  assert.deepEqual(state({ state: "interrupted", exit_code: null }), { state: "failed", summary: "Interrupted." });
+  assert.deepEqual(state({ started_at: 999 }), { state: "starting" }, "an earlier run is not this one");
+  assert.equal(state({ why: "d-2" }, 200_000).state, "failed");
+  assert.deepEqual([doneWarning(0, true, false), doneWarning(1, true, true), doneWarning(0, false, null)], ["", "open PR, uncommitted", "PRs unknown, tree unchecked"]);
+});
+
+test("close: the runs' tools", async () => {
+  const { closeFlags, actionFlags, mcpTools, KEEP_TOOLS } = await import("./logic.js");
+  assert.deepEqual(mcpTools("Bash mcp__jira__getJiraIssue Bash(*) mcp__x__* Edit"), ["mcp__jira__getJiraIssue"]);
+  assert.equal(mcpTools(KEEP_TOOLS).length, 2);
+  const flags = closeFlags();
+  const after = (f) => flags[flags.indexOf(f) + 1];
+  assert.deepEqual([after("--tools"), after("--setting-sources"), after("--permission-mode"), after("--disallowedTools")], ["Read", "project,local", "dontAsk", "mcp__*"]);
+  assert.ok(flags.includes("--strict-mcp-config") && !flags.includes("--allowedTools"));
+  const settings = JSON.parse(after("--settings"));
+  assert.ok(settings.permissions.blockReadsOutsideWorkingDirectories);
+  assert.deepEqual(Object.keys(settings), ["permissions", "hooks"]);
+  assert.match(settings.hooks.SessionStart[0].hooks[0].command, /ASTERN_TASK.*astern hook claude-code/);
+  assert.deepEqual(actionFlags(["mcp__j__transition"]), ["--tools", "ToolSearch", "--setting-sources", "project,local", "--permission-mode", "dontAsk",
+    "--disable-slash-commands", "--allowedTools", "mcp__j__transition"]);
+});
+
+// A keep or close-ticket run against stubs, on a Claude configuration with these servers and plugins.
+async function actionRun(tools, user = "{}") {
+  const { runArgs, keepPrompt } = await import("./logic.js");
+  const { spawnSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = fs.mkdtempSync(`${tmpdir()}/hub-action-test-`);
+  for (const d of ["tmp", "cfg"]) fs.mkdirSync(`${dir}/${d}`);
+  if (user) fs.writeFileSync(`${dir}/cfg/.claude.json`, user);
+  fs.writeFileSync(`${dir}/cfg/settings.json`, JSON.stringify({ permissions: { allow: ["mcp__other"] }, enabledPlugins: { "at.las@m": true, "at@m": true, "off@m": false } }));
+  const stub = (name, body) => fs.writeFileSync(`${dir}/${name}`, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  stub("astern", 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"');
+  stub("fnox", 'shift 2; exec "$@"');
+  stub("claude", `printf '%s\\0' "$@" > ${dir}/argv; cp mcp.json ${dir}; echo "$CLAUDE_CODE_DISABLE_CLAUDE_MDS" > ${dir}/mds; echo HUB-OK`);
+  const args = runArgs({ id: "t-1", name: "keep", why: "d-1", prompt: keepPrompt("t-1", ["it's $(x)"], tools, "my notes"), tools });
+  const r = spawnSync("zsh", ["-f", "-c", ...args.slice(1)], { encoding: "utf8", env: { HOME: dir, CLAUDE_CONFIG_DIR: `${dir}/cfg`, TMPDIR: `${dir}/tmp`, PATH: `${dir}:${process.env.PATH}` } });
+  const read = (f) => (fs.existsSync(`${dir}/${f}`) ? fs.readFileSync(`${dir}/${f}`, "utf8") : "");
+  const argv = read("argv").split("\0");
+  const got = { code: r.status, out: r.stdout.trim(), err: r.stderr.trim(), argv, mds: read("mds").trim(), left: fs.readdirSync(`${dir}/tmp`),
+    servers: Object.keys(JSON.parse(read("mcp.json") || "{}").mcpServers ?? {}), strict: argv.includes("--strict-mcp-config"),
+    settings: JSON.parse(argv[argv.indexOf("--settings") + 1] || "{}") };
+  fs.rmSync(dir, { recursive: true });
+  return got;
+}
+
+test("close: a run that writes gets the servers of its tools, and none of my settings", async () => {
+  const user = JSON.stringify({ mcpServers: { "my kb": { command: "x" }, other: { command: "y" } } });
+  for (const [why, tools, servers, plugins, strict] of [
+    ["my own server", ["mcp__my_kb__write", "mcp__my_kb__search"], ["my kb"], {}, true],
+    ["a connector", ["mcp__claude_ai_Atlassian__transitionJiraIssue"], [], {}, false],
+    ["a plugin", ["mcp__plugin_at_jira__transitionJiraIssue"], [], { "at@m": true }, false],
+    ["both", ["mcp__my_kb__write", "mcp__claude_ai_X__y"], ["my kb"], {}, false],
+    ["a plugin that is off", ["mcp__plugin_off_x__y"], [], {}, false],
+  ]) {
+    const got = await actionRun(tools, user);
+    assert.deepEqual([got.code, got.out, got.servers, got.settings.enabledPlugins, got.strict, got.mds, got.left], [0, "HUB-OK", servers, plugins, strict, "1", []], `${why}: ${got.err}`);
+    assert.deepEqual(Object.keys(got.settings), ["hooks", "enabledPlugins"], why);
+    assert.deepEqual(got.argv.slice(got.argv.indexOf("--allowedTools") + 1, -1), tools, why);
+    assert.ok(tools.every((t) => got.argv[1].includes(t)) && got.argv[1].includes("it's $(x)") && got.argv[1].includes('project "my notes"'), "the prompt names the tools and the project");
+    assert.ok(got.argv[1].includes(`"select:${tools.join(",")}"`), "and how to load them");
+  }
+  assert.deepEqual([(await actionRun(["mcp__kb__x"], "")).code, (await actionRun(["mcp__kb__x"], "")).strict], [0, false], "no configuration file");
+  const broken = await actionRun(["mcp__kb__x"], "{");
+  assert.deepEqual([broken.code, broken.argv, broken.err.split("\n").at(-1)], [1, [""], "Your Claude configuration could not be read, so its MCP servers are unknown."]);
+});
+
+// The close run's script against stubs: `astern run` runs what follows `--`, `fnox` adds a secret.
+async function closeRun(reply, { code = 0 } = {}) {
+  const { closeArgs } = await import("./logic.js");
+  const { spawnSync } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = fs.mkdtempSync(`${tmpdir()}/hub-close-test-`);
+  const sid = "0123abcd-0000-4000-8000-000000000000";
+  fs.mkdirSync(`${dir}/tmp`);
+  fs.mkdirSync(`${dir}/.claude/projects/p`, { recursive: true });
+  const line = (type, content, o) => JSON.stringify({ type, message: { content }, ...o });
+  fs.writeFileSync(`${dir}/.claude/projects/p/${sid}.jsonl`, [line("user", "first prompt"), "not json", line("user", [{ type: "tool_result", content: "SECRET" }]),
+    line("assistant", [{ type: "tool_use", input: "SECRET" }, { type: "text", text: "x".repeat(5000) }]), line("user", "skill text", { isMeta: true }),
+    line("assistant", [{ type: "text", text: "last answer" }])].join("\n"));
+  fs.writeFileSync(`${dir}/reply`, reply);
+  const stub = (name, body) => fs.writeFileSync(`${dir}/${name}`, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  stub("astern", `case $1 in run) while [ "$1" != -- ]; do shift; done; shift; exec "$@";; show) echo '{"id":"t-1"}';; ask) shift; printf '%s\\0' "$@" > ${dir}/ask;; esac`);
+  stub("gh", `echo "$3" >> ${dir}/gh.log; echo '{"url":"u"}'`);
+  stub("fnox", `export GH_TOKEN=secret; shift 2; exec "$@"`);
+  stub("claude", `env > ${dir}/env.log; printf '%s\\0' "$@" > ${dir}/argv; cp *.json transcript.txt ${dir}; cat ${dir}/reply; exit ${code}`);
+  const env = { HOME: dir, TMPDIR: `${dir}/tmp`, PATH: `${dir}:${process.env.PATH}`, HC_TERMINAL_ID: "t1", HERDR_PANE_ID: "p", MY_SECRET: "1", ANTHROPIC_BASE_URL: "b", ASTERN_TASK: "t-1",
+    MISE_GITHUB_TOKEN: "s", ANTHROPIC_FOUNDRY_API_KEY: "s", CLAUDE_Secret: "s", XDG_PASSWORD: "s", OTEL_EXPORTER_OTLP_HEADERS: "s",
+    ANTHROPIC_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "k", CLAUDE_CODE_OAUTH_TOKEN: "k" };
+  const args = closeArgs({ id: "t-1", why: "why; rm x", agent: "claude --model haiku", session: sid,
+    prs: ["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/1; rm x", "https://evil.example/o/r/pull/2", "--jq"] });
+  const r = spawnSync("zsh", ["-f", "-c", ...args.slice(1)], { env, encoding: "utf8" });
+  const read = (f) => (fs.existsSync(`${dir}/${f}`) ? fs.readFileSync(`${dir}/${f}`, "utf8") : null);
+  const got = { code: r.status, out: r.stdout.trim().split("\n").at(-1), err: r.stderr.trim().split("\n").at(-1), ask: read("ask")?.split("\0").slice(0, -1),
+    gh: read("gh.log"), env: read("env.log"), argv: read("argv")?.split("\0"), transcript: read("transcript.txt"), brief: read("brief.json"), left: fs.readdirSync(`${dir}/tmp`) };
+  fs.rmSync(dir, { recursive: true });
+  return got;
+}
+
+test("close: the run gathers the sources, gives the agent no secret, and asks what it replied", async () => {
+  const got = await closeRun('```json\n["a", "-b \'quoted\' $(rm x)", "c"]\n```\n');
+  assert.deepEqual([got.code, got.out], [0, "HUB-OK"], got.err);
+  assert.deepEqual(got.ask, ["t-1", "Which lessons should be kept?", "--key", "keep", "--multi", "--option=a", "--option=-b 'quoted' $(rm x)", "--option=c"]);
+  assert.equal(got.gh, "https://github.com/o/r/pull/1\n");
+  assert.equal(got.brief, '{"id":"t-1"}\n');
+  assert.ok(got.transcript.startsWith("[assistant] last answer") && got.transcript.trimEnd().endsWith("[user] first prompt"), "the end first");
+  assert.ok(!got.transcript.includes("SECRET") && !got.transcript.includes("skill text") && got.transcript.length < 3000);
+  assert.ok(!/GH_TOKEN|MY_SECRET|HC_|HERDR_/.test(got.env), got.env);
+  assert.ok(/^ANTHROPIC_BASE_URL=b$/m.test(got.env) && /^ASTERN_TASK=t-1$/m.test(got.env));
+  assert.ok(!/=s$/m.test(got.env), got.env);
+  for (const kept of ["ANTHROPIC_API_KEY=k", "ANTHROPIC_AUTH_TOKEN=k", "CLAUDE_CODE_OAUTH_TOKEN=k", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1"]) assert.ok(got.env.split("\n").includes(kept), kept);
+  assert.deepEqual(got.argv.slice(0, 3), ["--model", "haiku", "-p"]);
+  assert.ok(got.argv.includes("--strict-mcp-config"));
+  assert.deepEqual(got.left, [], "the folder goes");
+});
+
+const asked = (got) => got.ask?.filter((a) => a.startsWith("--option=")).map((a) => a.slice(9));
+
+test("close: bad lessons are dropped, the good ones asked once each, at most 7", async () => {
+  for (const [reply, lessons] of [
+    ['Here are the lessons:\n```json\n["b", "a", "a", " a "]\n```', ["b", "a"]],
+    ['Sure [see below]\n["a"]', undefined],
+    [JSON.stringify(["a", "b\nc", "\u001b[2J", "x\u202ey", "x".repeat(201), "  ", 3, "tag\u{e0041}", "d 👩‍💻 co\u00adop"]), ["a", "d 👩‍💻 co\u00adop"]],
+    [JSON.stringify(["transcript.txt (t-178): kube: x", "prs.json: y", "transcript.txt is a: z", "read brief.json: w"]), ["kube: x", "y", "z", "read brief.json: w"]],
+    [JSON.stringify(["1", "2", "3", "4", "5", "6", "7", "8"]), ["1", "2", "3", "4", "5", "6", "7"]],
+  ]) {
+    const got = await closeRun(reply);
+    assert.deepEqual(asked(got), lessons, `${reply} ${got.err}`);
+  }
+});
+
+test("close: a reply with no usable lesson asks nothing and fails with its whole last line", async () => {
+  for (const [reply, last] of [["sorry, no", "sorry, no"], ["first\nsorry, no\u001b[31m red", "sorry, no[31m red"], ['{"lessons":[]}', '{"lessons":[]}'],
+    ['["a"] ["d"]', '["a"] ["d"]'], ['["\\u001b"]', '["\\u001b"]'], ["", ""]]) {
+    const got = await closeRun(reply);
+    assert.deepEqual([got.ask, got.code, got.err], [undefined, 1, `close: not the lessons: ${last}`.trim()], reply);
+  }
+  const none = await closeRun("[]");
+  assert.deepEqual([none.code, none.out, none.ask], [0, "HUB-OK", undefined]);
+  const failed = await closeRun('["a","b","c"]', { code: 2 });
+  assert.deepEqual([failed.code, failed.ask, failed.err], [1, undefined, 'close: the agent failed (2): ["a","b","c"]']);
+});
+
+test("close: ids and session ids are checked before the shell sees them", async () => {
+  const { closeArgs, runArgs } = await import("./logic.js");
+  assert.deepEqual([closeArgs({ id: "t-1; x" }), runArgs({ id: "d-1", tools: [] })], [null, null]);
+  assert.equal(closeArgs({ id: "t-1", session: "../../etc" })[6], "");
+});
+
+test("close: a linked pull request is the task's", () => {
+  const t = fromAstern({ id: "t-1", title: "x", status: "in_progress", links: [{ kind: "pr", value: "https://github.com/o/r/pull/9" }] });
+  assert.ok(isTaskPr(t, { title: "y", branch: "z", url: "https://github.com/o/r/pull/9" }));
+  assert.ok(!isTaskPr(t, { title: "y", branch: "z", url: "https://github.com/o/r/pull/8" }));
 });

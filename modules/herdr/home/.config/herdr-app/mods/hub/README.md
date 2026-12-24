@@ -21,7 +21,8 @@ instead of touring the spaces:
 1. **Blocked on a permission** (`✋`)
 2. **Stuck** (`⛔`): the agent's handoff has a `⛔` line saying what blocks it
 3. **Questions** (`?`): its turn ended on a question
-4. **Decisions** (`◇`): the repo of a task that has none (below)
+4. **Decisions** (`◇`): every open `astern ask`, answered in place: a button per option, ticked lines and Send for several,
+   a typed answer when it takes one, Dismiss to withdraw (the repo question of a new task, below, has none). **Failed runs** (`⚠`) of a closed task come before (Closing a task)
 5. **Ready to merge**: my approved, green PRs (Merge, two clicks)
 6. **To review** (`✎`): tasks still captured whose brief is written: **Ready**, **Start** (ready, then `/hub start`), **Edit** (the brief in `$EDITOR`, saved on exit; when it can't be, or the brief changed meanwhile, the tab keeps your text and says where; the tab closes by itself); click to read it
 7. **Finished, not seen yet** (`✓`): Herdr's "done", which turns "idle" once I look at the agent
@@ -41,7 +42,7 @@ The hub tasks (`astern list --all --json`) as a Kanban: Captured · Ready · In 
 Review and Merged come from the PRs; astern has no such status. A warning shows when astern is missing or fails.
 
 - A card moves on with its PRs: all out of draft → Review, all merged → Merged.
-- Per card: its Jira keys (links), its PRs with their state, and the next action — Open (its agent), Start, Spec, Resume, Hold, Done / Drop (click twice), and its cost once measured.
+- Per card: its Jira keys (links), its PRs with their state, and the next action — Open (its agent), Start, Spec, Resume, Hold, Done (Closing a task) / Drop (click twice), and its cost once measured.
 - Filter field, and a field that adds a task (below). Triage and Show done buttons.
 
 ## Adding a task
@@ -72,6 +73,56 @@ Give it read tools only: the tracker's and Slack's get/search ones, named as `/m
 astern lets the agent write its own task and nothing else, but what my Claude settings allow stays allowed.
 
 It needs astern 0.0.4: an older one still lists and adds, and says so.
+
+## Closing a task
+
+**Done** (a card, or the PRs panel), twice. The first click checks what closing leaves behind and says it on the button
+(`Done? open PR, uncommitted`); the second concludes the task (`astern move`) and closes its space. No agent is waited
+for, and if the move fails the space stays. Then, in the background:
+
+- a run `close` (`astern run`, in a herdr-core terminal with no space). Its script puts in a private folder
+  `brief.json`, `prs.json` (`gh pr view` of the task's pull requests) and an extract of the session's transcript; the
+  agent reads them, with no shell, and replies 3 to 7 lessons, which the script checks and asks (`--key keep`);
+- the board itself asks `Close KEY?` (`--key close-ticket`) when the task has its own ticket, no other open task holds it
+  and no PR of the task is open (mine, or linked to it with a `pr` link). While GitHub or astern does not answer, it says
+  so and tries again at each refresh.
+
+An answer, given in the Queue or with `astern answer`, starts its run once (`~/.hub/claims/`): `yes` moves the ticket,
+the lessons ticked are written to the knowledge base. Everything is checked again first (task still closed, answer still
+there, ticket not shared, no PR open), and an answer given by an agent (`claude:…`) starts nothing. astern records who
+answered without proving it, so that stops a slip, not an agent set on passing for me. A run that failed or was
+interrupted stays in the Queue with its last line and **Run again** (the task stays closed; unfold it to copy the
+lessons). The rail says how many runs are going (`Queue · ↻2`).
+
+With an astern older than 0.0.4, Done sends `/hub done` to the hub session, which `/hub done <id>` in a session still is.
+
+Settings, in `~/.hub/state.yaml`, all optional but `close_ticket_tool` and `keep_project`:
+
+```yaml
+agent: claude --model haiku                      # every background run (define_claude wins for definitions); no permission flags
+close_ticket_tool: mcp__<server>__transitionJiraIssue   # without it, a "yes" shows as failed
+keep_project: <project>                          # of the knowledge base; without it, `keep` shows as failed
+keep_tools: mcp__personnal-coding__basic_memory-bm_write mcp__personnal-coding__basic_memory-bm_search   # the default
+```
+
+Only `mcp__<server>__<tool>` names are taken. The runs are `claude -p --permission-mode dontAsk`:
+
+| run | built-in tools | allowed | my settings |
+|---|---|---|---|
+| `close` | Read | the files of its private folder | not loaded, but the cost hook; no MCP server, no CLAUDE.md |
+| `keep` | ToolSearch | `keep_tools` | not loaded, but the cost hook; no CLAUDE.md; the MCP servers of its tools, under `fnox exec` |
+| `close-ticket` | ToolSearch | `close_ticket_tool` | the same |
+
+Which MCP servers `keep` and `close-ticket` get follows from their tools' names: my own server (`claude mcp add --scope
+user`) is handed over alone; a plugin's (`mcp__plugin_…`) comes with that one plugin, its hooks included; a claude.ai
+connector (`mcp__claude_ai_…`) comes with my other connectors, whose tools are refused. `ToolSearch` loads
+the tools once their server is connected, which can take half a minute. The prompt names the tools, and asks for the
+reason of a failure on the last line, the one the Queue shows.
+
+The `close` agent's environment holds what `claude` needs to start, sign in and be measured. Of secrets, what is left
+is its own sign-in (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`),
+a proxy URL with its password if it has one, and astern's token in the logs export's address. Other names with `TOKEN`,
+`SECRET`, `KEY` or `PASSWORD` are removed (an mTLS client key too), and the agent has no tool to send any of it.
 
 ## Right panel (`⌘⌥B`)
 
@@ -154,8 +205,8 @@ Keys (in `~/.config/herdr-app/keys.json`, not in the dotfiles): `⌘⌥1` Queue 
 | `pages.js` | Queue and Tasks pages |
 | `routines.js` | Routines page and reader |
 | `panel.js`, `review.js` | right panel |
-| `data.js` | data from astern, `~/.hub`, GitHub and herdr-core; actions (adding, defining, repo answers); routine runs and run log |
-| `logic.js` | pure rules (PR state, schedules, events…), tested by `logic.test.mjs` |
+| `data.js` | data from astern, `~/.hub`, GitHub and herdr-core; actions (adding, defining, answers, closing); routine runs and run log |
+| `logic.js` | pure rules (PR state, schedules, events…), tested by `logic.test.mjs`; `data.test.mjs` tests what closing does |
 | `ui.js`, `link.js` | building blocks, link handler |
 
-Develop: `node --test logic.test.mjs`, `herdr-app check .`. Saving reloads the mod, but sub-modules can stay stale: switch layout away and back (`herdr-app do layout.switch --name main`, then `hub`).
+Develop: `node --test` (`data.test.mjs` runs `data.js` on a fake `herdr` module), `herdr-app check .`. Saving reloads the mod, but sub-modules can stay stale: switch layout away and back (`herdr-app do layout.switch --name main`, then `hub`).

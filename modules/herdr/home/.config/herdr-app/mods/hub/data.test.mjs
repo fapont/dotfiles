@@ -1,0 +1,433 @@
+// node --test: data.js against a fake `herdr` module. No process is started: `exec` is the fake below.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+
+const NAMES = ["agents", "terminals", "spaces", "panes", "exec", "home", "run", "shared", "setShared", "notify", "readTextFile", "writeTextFile"];
+const STUB = NAMES.map((n) => `export const ${n} = (...a) => globalThis.herdrWorld.${n}(...a);`).join("\n");
+registerHooks({
+  resolve: (s, context, next) => (s === "herdr" ? { url: "stub:herdr", shortCircuit: true } : next(s, context)),
+  load: (url, context, next) => (url === "stub:herdr" ? { format: "module", source: STUB, shortCircuit: true } : next(url, context)),
+});
+globalThis.herdrWorld = { home: () => "/home/u" }; // read as data.js loads
+const hub = await import("./data.js");
+const { closeQuestion } = await import("./logic.js");
+
+const LINK = "https://github.com/o/r/pull/9";
+const ok = (v = "") => ({ code: 0, stdout: typeof v === "string" ? v : JSON.stringify(v), stderr: "" });
+const no = (stderr, code = 1) => ({ code, stdout: "", stderr });
+
+// A world with one started task, t-1, holding ticket AB-1. Change its fields before the call under test.
+function world() {
+  const w = {
+    task: { id: "t-1", title: "x", status: "in_progress", repos: [], links: [{ kind: "jira", value: "AB-1" }, { kind: "session", value: "herdr:sp1" }] },
+    others: [], decisions: [], openPrs: [], linked: { state: "MERGED" }, ghDown: false, dirs: new Set(), mkdirError: null, moveRefused: false,
+    treeLost: false, differs: false, asks: [], runs: [], closed: [], notes: [], store: {},
+  };
+  w.shared = (k) => w.store[k];
+  w.setShared = (k, v) => (w.store[k] = v);
+  w.notify = (n) => w.notes.push(`${n.title} | ${n.body ?? ""}`);
+  w.agents = () => [{ address: "t1", space: "sp1", app: "claude-code" }];
+  w.terminals = () => [{ address: "t1", labels: { "claude.session": "0123abcd-0000-4000-8000-000000000000" } }];
+  w.spaces = w.panes = () => [];
+  w.home = () => "/home/u";
+  w.run = () => {};
+  w.exec = async (cmd, args) => {
+    const [a, b] = args;
+    if (cmd === "astern") {
+      if (a === "show") return ok(w.task);
+      if (a === "list") return ok([...(w.task.status === "concluded" ? [] : [w.task]), ...w.others]);
+      if (a === "decisions") return ok(args.includes("--key") ? w.decisions.filter((d) => d.key === args[args.indexOf("--key") + 1]) : w.decisions);
+      if (a === "move") {
+        w.atMove = structuredClone(w.store["hub.followups"] ?? []);
+        if (w.moveRefused) return no("refused", 3);
+        w.task.status = "concluded";
+        return ok();
+      }
+      if (a === "ask") { w.asks.push(args.slice(1)); return ok({ id: "d-9", differs: w.differs }); }
+      return ok([]);
+    }
+    if (cmd === "gh") return w.ghDown ? no("gh: bad gateway") : a === "api" ? ok({ data: { search: { nodes: w.openPrs } } }) : ok({ url: args[2], title: "y", headRefName: "z", ...w.linked });
+    if (cmd === "hc" && a === "run") { w.runs.push(args); return ok("{}"); }
+    if (cmd === "hc") return ok({ foreground: { cwd: "/w" } });
+    if (cmd === "herdr-app") { w.closed.push(args); return ok(); }
+    if (cmd === "mkdir") {
+      if (a === "-p") return ok();
+      if (w.mkdirError) return no(w.mkdirError);
+      if (w.dirs.has(a)) return no("File exists");
+      w.dirs.add(a);
+      return ok();
+    }
+    if (cmd === "test") return w.dirs.has(b) ? ok() : no("");
+    if (cmd === "ls") return ok([...w.dirs].map((d) => d.split("/").pop()).join("\n"));
+    if (cmd === "git") return w.treeLost ? no("not a git repository", 128) : ok(b === "/w" && args.includes("rev-parse") ? "true" : "");
+    return ok();
+  };
+  w.store["hub.bin"] = { astern: "astern", "herdr-app": "herdr-app" };
+  globalThis.herdrWorld = w;
+  return w;
+}
+const shown = (w) => ({ id: "t-1", title: "x", status: w.task.status, repos: w.task.repos, refs: [], jira: "AB-1", herdr: "sp1" });
+const names = (w) => w.runs.map((a) => a[a.indexOf("--label") + 1]);
+const answered = (key, o) => ({ id: "d-1", task: "t-1", key, state: "answered", question: closeQuestion("AB-1"), options: ["yes", "no"], multi: false, body: "",
+  answer: ["yes"], answer_text: null, closed_by: "board", closed_at: 5, ...o });
+// The mod reads its data as the rail would have left it.
+const seed = (w) => w.setShared("hub.data", { astern: true, old: false, tasks: [], decisions: w.decisions, mine: [], merged: [] });
+
+test("done: the follow-up is recorded before the move, the space closed, the ticket asked, the run started", async () => {
+  // Given
+  const w = world();
+  seed(w);
+  // When
+  await hub.closeTask(shown(w));
+  // Then
+  assert.deepEqual(w.atMove.map((f) => [f.task, f.name]), [["t-1", "close"]]);
+  assert.equal(w.closed.length, 1);
+  assert.deepEqual(names(w), ["hub.run=close"]);
+  assert.deepEqual(w.asks[0].slice(0, 2), ["t-1", closeQuestion("AB-1")]);
+  assert.deepEqual(w.store["hub.unasked"], []);
+});
+
+test("done: a refused move leaves the space, the task and nothing to follow", async () => {
+  // Given
+  const w = world();
+  w.moveRefused = true;
+  seed(w);
+  // When
+  await hub.closeTask(shown(w));
+  // Then
+  assert.deepEqual([w.closed, w.runs, w.asks, hub.followups(), w.store["hub.unasked"]], [[], [], [], [], []]);
+});
+
+test("ticket: not asked while another task holds it, or a PR of its own or linked to it is open", async () => {
+  for (const [why, given] of [
+    ["shared", (w) => w.others.push({ id: "t-2", title: "o", status: "ready", links: [{ kind: "jira_linked", value: "AB-1" }] })],
+    ["open PR", (w) => w.openPrs.push({ url: "u", title: "AB-1 fix", headRefName: "b" })],
+    ["linked open PR", (w) => { w.task.links.push({ kind: "pr", value: LINK }); w.linked.state = "OPEN"; }],
+    ["link that is no pull request", (w) => w.task.links.push({ kind: "pr", value: "https://evil.example/o/r/pull/1" })],
+  ]) {
+    // Given
+    const w = world();
+    given(w);
+    seed(w);
+    // When
+    await hub.closeTask(shown(w));
+    // Then
+    assert.deepEqual(w.asks, [], why);
+    assert.ok(w.notes.some((n) => /ticket left open/.test(n)), why);
+  }
+});
+
+test("ticket: a merged linked PR does not hold it", async () => {
+  // Given
+  const w = world();
+  w.task.links.push({ kind: "pr", value: LINK });
+  seed(w);
+  // When
+  await hub.closeTask(shown(w));
+  // Then
+  assert.equal(w.asks.length, 1);
+});
+
+test("ticket: unknown while GitHub is down, said, then asked when it is back", async () => {
+  // Given
+  const w = world();
+  w.ghDown = true;
+  seed(w);
+  await hub.closeTask(shown(w));
+  const before = [w.asks.length, w.store["hub.unasked"]];
+  w.ghDown = false;
+  // When
+  await hub.settleAsks();
+  // Then
+  assert.deepEqual(before, [0, ["t-1"]]);
+  assert.ok(w.notes.some((n) => /bad gateway/.test(n)));
+  assert.deepEqual([w.asks.length, w.store["hub.unasked"]], [1, []]);
+});
+
+test("ticket: asked only of a task that is closed, kept until it is", async () => {
+  // Given
+  const w = world();
+  seed(w);
+  w.store["hub.unasked"] = ["t-1"];
+  // When
+  await hub.settleAsks();
+  // Then
+  assert.deepEqual([w.asks, w.store["hub.unasked"]], [[], ["t-1"]]);
+});
+
+test("ticket: another question under its key is said", async () => {
+  // Given
+  const w = world();
+  w.differs = true;
+  seed(w);
+  // When
+  await hub.closeTask(shown(w));
+  // Then
+  assert.ok(w.notes.some((n) => /another question/i.test(n)));
+});
+
+test("answer: a yes by a person on a closed task moves the ticket, once", async () => {
+  // Given
+  const w = world();
+  w.task.status = "concluded";
+  w.decisions.push(answered("close-ticket"));
+  w.store["hub.data"] = null;
+  seed(w);
+  setting(w, "mcp__j__transitionJiraIssue");
+  // When
+  await hub.settleDecisions();
+  await hub.settleDecisions();
+  // Then
+  assert.deepEqual(names(w), ["hub.run=close-ticket"]);
+});
+
+// `yq` answers every key of state.yaml with this.
+function setting(w, value) {
+  const exec = w.exec;
+  w.exec = (cmd, args) => (cmd === "yq" ? Promise.resolve(ok(args[1].startsWith(".close_ticket_tool") ? value : "")) : exec(cmd, args));
+}
+
+test("answer: lessons go to the project of the settings; without one the run fails and says so", async () => {
+  for (const [project, runs, said] of [["notes", 1, /^$/], ["", 0, /keep_project/]]) {
+    // Given
+    const w = world();
+    w.task.status = "concluded";
+    w.decisions.push(answered("keep", { answer: ["a lesson"] }));
+    seed(w);
+    const exec = w.exec;
+    w.exec = (cmd, args) => (cmd === "yq" ? Promise.resolve(ok(args[1].startsWith(".keep_project") ? project : "")) : exec(cmd, args));
+    // When
+    await hub.settleDecisions();
+    // Then
+    const [f] = hub.followups();
+    assert.deepEqual([w.runs.length, f.lessons], [runs, ["a lesson"]]);
+    assert.match(f.summary, said);
+    if (runs) assert.ok(w.runs[0].some((a) => a.includes('project "notes"')));
+  }
+});
+
+test("answer: nothing starts from a reopened task, an agent's answer, or a ticket that is held or has a PR", async () => {
+  for (const [why, given] of [
+    ["reopened", (w) => (w.task.status = "in_progress")],
+    ["agent", (w) => (w.decisions[0].closed_by = "claude:abc")],
+    ["shared", (w) => w.others.push({ id: "t-2", title: "o", status: "ready", links: [{ kind: "jira", value: "AB-1" }] })],
+    ["open PR", (w) => w.openPrs.push({ url: "u", title: "AB-1 fix", headRefName: "b" })],
+    ["not the board's question", (w) => (w.decisions[0].question = "Keep this?")],
+    ["a question for no ticket", (w) => { w.others.push({ id: "t-2", title: "o", status: "ready", links: [{ kind: "jira", value: "AB-1" }] }); w.decisions[0].question = closeQuestion(undefined); }],
+  ]) {
+    // Given
+    const w = world();
+    w.task.status = "concluded";
+    w.decisions.push(answered("close-ticket"));
+    given(w);
+    seed(w);
+    setting(w, "mcp__j__transitionJiraIssue");
+    // When
+    await hub.settleDecisions();
+    // Then
+    assert.deepEqual(w.runs, [], why);
+    assert.equal(w.notes.length, 1, why);
+  }
+});
+
+test("answer: an agent's choice of lessons is said once and stored nowhere", async () => {
+  // Given
+  const w = world();
+  w.task.status = "concluded";
+  w.decisions.push(answered("keep", { answer: ["a"], closed_by: "claude:abc" }));
+  seed(w);
+  // When
+  await hub.settleDecisions();
+  await hub.settleDecisions();
+  // Then
+  assert.deepEqual([w.runs, w.notes.length], [[], 1]);
+});
+
+test("claim: a mkdir that fails for another reason is said", async () => {
+  // Given
+  const w = world();
+  w.task.status = "concluded";
+  w.mkdirError = "Permission denied";
+  w.decisions.push(answered("keep", { answer: ["a"] }));
+  seed(w);
+  // When
+  await hub.settleDecisions();
+  // Then
+  assert.deepEqual(w.runs, []);
+  assert.ok(w.notes.some((n) => /Permission denied/.test(n)));
+});
+
+test("run again: checked again, and once", async () => {
+  for (const [why, change, runs] of [
+    ["still a yes", () => {}, 1],
+    ["answer now no", (w) => (w.decisions[0].answer = ["no"]), 0],
+    ["question open again", (w) => (w.decisions[0].state = "open"), 0],
+    ["answered by an agent", (w) => (w.decisions[0].closed_by = "claude:abc"), 0],
+    ["task reopened", (w) => (w.task.status = "ready"), 0],
+  ]) {
+    // Given
+    const w = world();
+    w.task.status = "concluded";
+    w.decisions.push(answered("close-ticket"));
+    change(w);
+    seed(w);
+    setting(w, "mcp__j__transitionJiraIssue");
+    const failed = { task: "t-1", name: "close-ticket", why: "d-1", at: 1, state: "failed" };
+    w.store["hub.followups"] = [failed];
+    // When
+    await Promise.all([hub.runAgain(failed), hub.runAgain(failed)]);
+    // Then
+    assert.equal(w.runs.length, runs, why);
+  }
+});
+
+test("run again: a close that never started asks the ticket question that was never asked", async () => {
+  // Given
+  const w = world();
+  w.task.status = "concluded";
+  seed(w);
+  const failed = { task: "t-1", name: "close", why: "closed from the board", at: 1, state: "failed", prs: [] };
+  // When
+  await hub.runAgain(failed);
+  // Then
+  assert.deepEqual([names(w), w.asks.length], [["hub.run=close"], 1]);
+});
+
+test("done button: a tree that cannot be read is said, not taken as clean", async () => {
+  // Given
+  const w = world();
+  w.treeLost = true;
+  seed(w);
+  // When
+  const warning = await hub.closeWarning({ ...shown(w), repos: ["web"], branch: "b" });
+  // Then
+  assert.equal(warning, "tree unchecked");
+});
+
+test("run again: a failed read is said and claims nothing", async () => {
+  // Given
+  const w = world();
+  w.task.status = "concluded";
+  seed(w);
+  const exec = w.exec;
+  w.exec = (cmd, args) => (cmd === "astern" && args[0] === "decisions" ? Promise.resolve(no("daemon unreachable", 5)) : exec(cmd, args));
+  const failed = { task: "t-1", name: "close", why: "closed from the board", at: 1, state: "failed", prs: [] };
+  // When
+  await hub.runAgain(failed);
+  // Then
+  assert.deepEqual([[...w.dirs], w.runs], [[], []]);
+  assert.ok(w.notes.some((n) => /daemon unreachable/.test(n)));
+});
+
+test("ticket: a linked PR in an unknown state keeps the question back", async () => {
+  // Given
+  const w = world();
+  w.task.links.push({ kind: "pr", value: LINK });
+  w.linked.state = "SOMETHING";
+  seed(w);
+  // When
+  await hub.closeTask(shown(w));
+  // Then
+  assert.deepEqual([w.asks, w.store["hub.unasked"]], [[], ["t-1"]]);
+});
+
+test("ticket: a linked PR that cannot be read shows once, dismissable, and is not waited for", async () => {
+  // Given
+  const w = world();
+  w.task.links.push({ kind: "pr", value: LINK });
+  const exec = w.exec;
+  w.exec = (cmd, args) => (cmd === "gh" && args[1] === "view" ? Promise.resolve(no("GraphQL: Could not resolve to a PullRequest with the number of 9.")) : exec(cmd, args));
+  seed(w);
+  await hub.closeTask(shown(w));
+  // When
+  await hub.settleAsks();
+  // Then
+  assert.deepEqual([w.asks, w.store["hub.unasked"]], [[], []]);
+  const row = hub.followups().filter((f) => f.name === "ticket");
+  assert.equal(row.length, 1);
+  assert.match(row[0].summary, /pull\/9/);
+  assert.equal(row[0].state, "failed");
+  // Run again asks, once the link reads.
+  w.exec = exec;
+  await hub.runAgain(row[0]);
+  assert.deepEqual([w.asks.length, hub.followups().filter((f) => f.name === "ticket")], [1, []]);
+});
+
+test("claim: the same failure is said once", async () => {
+  // Given
+  const w = world();
+  w.task.status = "concluded";
+  w.mkdirError = "Read-only file system";
+  w.decisions.push(answered("keep", { id: "d-77", answer: ["a"] }));
+  seed(w);
+  // When
+  await hub.settleDecisions();
+  await hub.settleDecisions();
+  // Then
+  assert.equal(w.notes.filter((n) => /Read-only/.test(n)).length, 1);
+});
+
+test("answer: given on the board, it is recorded as mine", async () => {
+  // Given
+  const w = world();
+  seed(w);
+  const calls = [];
+  const exec = w.exec;
+  w.exec = (cmd, args) => (args[0] === "answer" && calls.push(args), exec(cmd, args));
+  // When
+  await hub.answerDecision({ id: "d-1", task: "t-1" }, ["yes"]);
+  await hub.answerDecision({ id: "d-2", task: "t-1" }, ["typed"], { free: true });
+  // Then
+  assert.deepEqual(calls, [["answer", "d-1", "--author=board", "--", "yes"], ["answer", "d-2", "--author=board", "--text=typed"]]);
+});
+
+test("done button: an open linked PR is said", async () => {
+  // Given
+  const w = world();
+  w.linked.state = "OPEN";
+  seed(w);
+  // When
+  const warning = await hub.closeWarning({ ...shown(w), repos: [], branch: undefined, prLinks: [LINK] });
+  // Then
+  assert.equal(warning, "open PR");
+});
+
+test("done button: an agent whose folder is unknown leaves the tree unchecked", async () => {
+  // Given
+  const w = world();
+  const exec = w.exec;
+  w.exec = (cmd, args) => (cmd === "hc" ? Promise.resolve(no("no such terminal")) : exec(cmd, args));
+  seed(w);
+  // When
+  const warning = await hub.closeWarning({ ...shown(w), repos: [], branch: "b" });
+  // Then
+  assert.equal(warning, "tree unchecked");
+});
+
+test("tools: looked up at each start, over the path kept on disk, and again after astern failed, whoever calls it", async () => {
+  for (const [name, call] of [["refresh", (m) => m.fetchData()], ["reload", (m) => m.reloadTasks()], ["add", (m) => m.addTask("x")]]) {
+    // Given
+    const w = world();
+    w.ghDown = true;
+    w.readTextFile = async () => "";
+    let installed = "0.0.5", lookups = 0, called = [];
+    const exec = w.exec;
+    w.exec = async (cmd, args) => {
+      if (cmd === "zsh") { lookups++; return ok(`astern=/v/${installed}/astern\n`); }
+      if (!cmd.endsWith("/astern")) return exec(cmd, args);
+      called.push(cmd.split("/")[2]);
+      if (!cmd.includes(installed)) return no("this database is newer");
+      return args[0] === "add" ? ok({ created: false, task: { id: "t-1", status: "ready", title: "x" } }) : exec("astern", args);
+    };
+    w.store["hub.bin"] = { astern: "/v/0.0.4/astern" };
+    const started = await import(`./data.js?${name}`);
+    const versions = async () => { called = []; await call(started); return [...new Set(called)]; };
+    // When
+    const seen = [await versions(), await versions(), lookups];
+    installed = "0.0.6";
+    seen.push(await versions(), await versions(), lookups);
+    // Then
+    assert.deepEqual(seen, [["0.0.5"], ["0.0.5"], 1, ["0.0.5"], ["0.0.6"], 2], name);
+  }
+});

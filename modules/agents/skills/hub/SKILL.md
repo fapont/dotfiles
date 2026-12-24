@@ -41,9 +41,9 @@ Fields of a task:
 - Links: `jira` is the task's own ticket, one at most (transitions and "one ticket = one task" apply to it only). `jira_linked` = other keys this task carries (tickets it created while running, e.g. a staging and a prod split): their PRs belong to it. A sub-ticket triaged on its own still gets its own task. `branch`: the task's branch, one. `session:herdr:sp…`: its Herdr app space once started, one (`w…` = legacy herdr TUI).
 - `parent` = the Jira parent of a ticket (the `parent` field of the Jira result). A sub-ticket is never merged into its parent's task. The brief of a task with a `parent` carries a `## Story context` block: the parent's key, title and description summary, and its sibling tasks (id, Jira key, title, status, PRs).
 
-`~/.hub/` (never in the dotfiles repo; `mkdir -p ~/.hub && chmod 700 ~/.hub`) keeps what is not a task: `state.yaml` (`last_triage` ISO and `last_triage_ts` epoch: Slack cutoff for /hub triage; `define_claude`: the mod's, the agent that defines a task added from the board; changing one key keeps the others) and the mod's `routines.yaml`. A routine that reads `~/.hub/tasks.yaml` must call `astern list --all --json` instead, and allow `Bash(astern list *)`.
+`~/.hub/` (never in the dotfiles repo; `mkdir -p ~/.hub && chmod 700 ~/.hub`) keeps what is not a task: `state.yaml` (`last_triage` ISO and `last_triage_ts` epoch: Slack cutoff for /hub triage; the mod's `define_claude`, `agent`, `close_ticket_tool`, `keep_project`, `keep_tools`: see its README; changing one key keeps the others) and the mod's `routines.yaml`. A routine that reads `~/.hub/tasks.yaml` must call `astern list --all --json` instead, and allow `Bash(astern list *)`.
 
-The Herdr app's `hub` layout draws the tasks, the agents and the PRs live (mod `modules/herdr/home/.config/herdr-app/mods/hub`, whose buttons send `/hub …` to the Claude of the space named `hub`; its add field runs `astern add` and `astern define` itself, with no `/hub add`).
+The Herdr app's `hub` layout draws the tasks, the agents and the PRs live (mod `modules/herdr/home/.config/herdr-app/mods/hub`, whose buttons send `/hub …` to the Claude of the space named `hub`; its add field runs `astern add` and `astern define` itself, with no `/hub add`, and its Done button closes the task with no `/hub done`).
 
 Tasks store references, not copies: Jira status, PRs and agent state are always read live. Briefs summarize; never copy secrets, tokens or patient data into astern or `~/.hub`.
 
@@ -169,7 +169,7 @@ Abandon a task not started (`ready` or `captured`) that is no longer needed. A s
 
 ## `/hub done <id>`
 
-Run by me or by the board's Close button; do every step without asking, except the Jira close and the knowledge pick, which you ask in the same AskUserQuestion call.
+Run by me in a session (the board's Done button closes on its own: the mod's README, "Closing a task"); do every step without asking, except the Jira close and the knowledge pick, which you ask in the same AskUserQuestion call.
 
 1. **Gather** before anything is closed: the brief, the task's PRs (open and merged, with their descriptions: `gh pr view <n> -R <repo> --json title,body,state`), and the session's transcript if it still runs (`hc read <t> --lines 400`).
 2. **Jira**: if the task has a key and no other open task (`astern list --json`) shares it, ask me whether to close the ticket (a single-select question, "Close KEY (Recommended)" first, put in the same AskUserQuestion call as the knowledge pick, with what is left to do if anything). On yes, move it to Done (`transitionJiraIssue`, transition id `71`). Do not comment the merged PRs: the PR links are added to the ticket automatically. A shared key stays as it is: say which task still holds it. An open PR left → don't transition, say so. No answer → leave the ticket as it is and say so.
