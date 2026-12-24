@@ -79,6 +79,7 @@ if [ $host = app ]; then
   got=$(hc get "$term")
   # A board session (label hub.session) has no space: it is named after its kind, and the click peeks at it.
   name=$(printf '%s' "$got" | jq -r '.labels | if .["hub.session"] == "spec" then "Spec \(.["hub.task"])"
+    elif .["hub.session"] == "lessons" then "Lessons \(.["hub.task"])"
     elif .["hub.session"] == "triage" then "Triage" elif .["hub.session"] then "Hub" else "" end')
   if [ -n "$name" ]; then
     action=terminal.peek

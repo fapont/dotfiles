@@ -2,7 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
 import { theme, run, notify, shared, terminals, readTextFile } from "herdr";
-import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, swapDraft, turnOf, QUEUE_KINDS, taskOfPr, WAKE_WHY } from "./logic.js";
+import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, swapDraft, turnOf, QUEUE_KINDS, taskOfPr, WAKE_WHY, lessonsPrompt } from "./logic.js";
 import { data, agentOf, taskOfSpace, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, hasBrief, answerRepo,
   answerDecision, withdrawDecision, learnLesson, closeTask, closeWarning, runAgain, forget, startTask, dropTask, isStarting,
   boardSessions, openSession, endSession } from "./data.js";
@@ -169,6 +169,17 @@ export const pages = {
     }, { danger: armed, primary: !armed && primary });
   },
 
+  // What a closed task was, under its lessons: its last report, else its brief.
+  loadReport(cx, id) {
+    this.reports ??= {};
+    if (id in this.reports) return;
+    cx.spawn(async (cx) => {
+      const shown = await sh("astern", ["show", id, "--json"]).then((r) => JSON.parse(r.stdout)).catch(() => null);
+      if (shown) this.reports[id] = shown.report?.text || shown.brief || "";
+      cx.notify();
+    });
+  },
+
   // ---- Queue: what waits on me, most urgent first (logic.queueOf). An agent's row unfolds its handoff: all it
   // said when its turn ended, saved by the Stop hook (herdr-turn.sh), which stamps the terminal's hub.handoff label.
   renderQueue(cx) {
@@ -233,6 +244,7 @@ export const pages = {
         .when(left > 0, (el) => el.child(div().text_size(11).text_color(t.dim).child(`${left} more lesson${left > 1 ? "s" : ""} left out`)))
         .child(h_flex().gap(6).pt(2)
           .child(button(`qk-${id}`, `Send ${ticked().length}`, () => ticked().length && send(ticked()), { primary: true }))
+          .when(decision.key === "keep", (el) => el.child(button(`qi-${id}`, "Explain", () => openSession("lessons", decision.task, lessonsPrompt(decision.task)))))
           .child(drop ?? div()));
     };
     // A run that failed: its last line, to run again. The lessons it was to store stay here, selectable.
@@ -266,6 +278,7 @@ export const pages = {
           this.lessonInput.set_value(swapDraft(this.lessonDrafts, this.qDecision && rowId(this.qDecision), this.lessonInput.value(), unfolded ? null : id));
           this.qOpen = unfolded ? null : id;
           this.qDecision = next;
+          if (next?.key === "keep") this.loadReport(cx, next.task);
           cx.notify();
         })
         .child(div().w(14).flex_none().text_color(t[color]).child(glyph))
@@ -284,6 +297,8 @@ export const pages = {
           .child(Input.new(this.answerInput).h(30).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12))))
         .when(unfolded && learns, (el) => el.child(div().px(36).pb(10)
           .child(Input.new(this.lessonInput).h(30).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12))))
+        .when(unfolded && decision?.key === "keep" && Boolean(this.reports?.[task.id]), (el) => el.child(div().px(36).py(10).border_t(1).border_color(t.border).text_size(12.5)
+          .child(TextView.markdown(`qc-${id}`, this.reports[task.id]).selectable(true))))
         .when(unfolded && !decision, (el) => el.child(div().px(14).py(10).border_t(1).border_color(t.border).text_size(12.5)
           .child(TextView.markdown(`qb-${id}`, task.brief || "No brief.").selectable(true))));
     };

@@ -90,6 +90,7 @@ test("Stop hook: a board session is named by its kind and the click peeks; a spa
   const peek = `do terminal.peek '{"terminal":"t5"}'`;
   assert.deepEqual(hook({ "hub.session": "triage" }), ["Triage", peek]);
   assert.deepEqual(hook({ "hub.session": "spec", "hub.task": "t-7" }), ["Spec t-7", peek]);
+  assert.deepEqual(hook({ "hub.session": "lessons", "hub.task": "t-7" }), ["Lessons t-7", peek]);
   assert.deepEqual(hook({ "hub.session": "hub" }), ["Hub", peek]);
   assert.deepEqual(hook({ "herdr.space": "sp1" }), ["my space", `do agent.focus '{"terminal":"t5"}'`]);
 });
