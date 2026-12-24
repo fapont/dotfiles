@@ -1,0 +1,33 @@
+// node --test: main.js against fake `herdr` and UI modules. No process is started.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+
+const herdr = ["agents", "terminals", "spaces", "panes", "exec", "home", "run", "shared", "setShared", "notify", "readTextFile", "writeTextFile",
+  "setBadge", "props", "checking", "window", "nextCommand", "layout", "hc", "focused", "theme", "settings"];
+const fake = (names) => names.map((n) => `export const ${n} = (...a) => globalThis.herdrWorld?.${n}?.(...a);`).join("\n");
+const STUBS = { herdr: fake(herdr), "gpui-kit": "export class View {} export const div = () => {};",
+  "gpui-base": "export const h_flex = 0, v_flex = 0, InputState = 0, Input = 0, TextView = 0, Popup = 0;" };
+registerHooks({
+  resolve: (s, context, next) => (s in STUBS ? { url: `stub:${s}`, shortCircuit: true } : next(s, context)),
+  load: (url, context, next) => (url.startsWith("stub:") ? { format: "module", source: STUBS[url.slice(5)], shortCircuit: true } : next(url, context)),
+});
+
+test("routines: a pull request's event carries its task to the run", async () => {
+  // Given: one routine on ci-failed, a PR that was green, a task on its branch
+  const runs = [];
+  const store = {};
+  globalThis.herdrWorld = { home: () => "/home/u", shared: (k) => store[k], agents: () => [], panes: () => [],
+    setShared: (k, v) => (store[k] = v),
+    exec: async (cmd, args) => (cmd === "hc" && runs.push(args), { code: 0, stdout: "{}", stderr: "" }) };
+  const pr = { url: "u", repo: "r", number: 1, branch: "feat/x", title: "y", ci: "FAILURE" };
+  const prev = { mine: [{ ...pr, ci: "SUCCESS" }], merged: [], reviews: [] };
+  globalThis.localStorage = { getItem: () => JSON.stringify(prev), setItem: () => {} };
+  const { default: Hub } = await import("./main.js");
+  // When
+  new Hub().fire({ gh: true, mine: [pr], merged: [], reviews: [], done: [], routines: [{ name: "fix", when: "on ci-failed", run: "x" }],
+    tasks: [{ id: "t-7", branch: "feat/x", updated_at: 1 }] });
+  await new Promise((r) => setImmediate(r));
+  // Then
+  assert.ok(runs[0].includes("t-7"), String(runs[0]));
+});

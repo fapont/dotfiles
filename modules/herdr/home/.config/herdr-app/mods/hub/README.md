@@ -41,6 +41,8 @@ at once; a finished turn waits in the Queue silently.
 The hub tasks (`astern list --all --json`) as a Kanban: Captured · Ready · In progress · Review · Merged · On hold (· Done).
 Review and Merged come from the PRs; astern has no such status. A warning shows when astern is missing or fails.
 
+- A PR belongs to a task by a `pr` link, its branch, or one of its Jira keys in its title or branch. A key matches
+  whole, in any case: `AB-1` is in `feat/ab-1_x`, not in `AB-12` or `XAB-1`.
 - A card moves on with its PRs: all out of draft → Review, all merged → Merged.
 - Per card: its Jira keys (links), its PRs with their state, and the next action — Open (its agent), Start, Spec, Resume, Hold, Done (Closing a task) / Drop (click twice), and its cost once measured.
 - Filter field, and a field that adds a task (below). Triage and Show done buttons.
@@ -128,7 +130,10 @@ a proxy URL with its password if it has one, and astern's token in the logs expo
 
 For the task shown in the center, an icon rail switches between:
 
-- **Brief**: the task's brief and its hold note (`astern show <id> --json`).
+- **Brief**: the task's brief and its hold note (`astern show <id> --json`), and its **Activity**: runs, decisions and
+  moves (`astern log <id> --json`), newest first, the last 50 rows, runs of one name in a row as one. Read only for that
+  task while Activity is shown (each click, then every minute): `log` slows down with thousands of runs. A run with no
+  end shows as `not ended` (running or interrupted).
 - **Review**: its PRs' unresolved review threads and reviews, sent back to its agent as one message.
 - **PRs**: its PRs, their CI checks (running, failed, passed), their place in the merge queue (`In merge queue · 2`, red when its queue checks fail), and the action they need (Fix CI, Resolve conflicts, Address review, Mark ready, Merge).
 - **Changes**: the agent's diff (local, branch or PR), commented line by line, then sent to the agent as one review.
@@ -159,11 +164,33 @@ Commands that run on their own while Herdr is open, declared in `~/.hub/routines
 
 - `run` is any shell command, run with `zsh -lic`: a script, `claude -p "…"`, `codex exec "…"`, `git pull`…
   An event run gets `$HUB_EVENT $HUB_PR_URL $HUB_PR_REPO $HUB_PR_NUMBER $HUB_PR_BRANCH $HUB_PR_TITLE` (quoted: a PR title can't inject commands),
-  and `$HUB_PR_AGENT`: the agent on that PR, which the hub already woke to fix it (empty when none), so a routine can step aside.
+  and `$HUB_PR_AGENT`: the agent on that PR, which the hub already woke to fix it (empty when none), so a routine can step aside;
+  and `$HUB_TASK_ID`: the task the PR belongs to (empty when none).
 - The rail checks every 30 s. A slot missed while Herdr was closed runs once when it opens again; a new routine counts from when it is added.
   Events come from the GitHub fetch (every minute), compared with the previous one (kept across restarts); nothing fires when GitHub did not answer.
 - A scheduled or manual routine never runs twice at once; event runs may overlap (one per PR).
 - Each run is a herdr-core terminal with no space (out of the sidebar), labelled `hub.routine=<name>` and `hub.why=<what started it>`. An interactive command (`claude "…"` without `-p`) never ends: the routine stays running.
+
+**Runs of a task**
+
+A routine started for a PR event whose PR belongs to a task runs under `astern run`, so that `astern log <id>` shows it,
+with its cost:
+
+```sh
+astern run <id> --name=<routine> --why='<event> <repo>#<n>' -- zsh -lic '<command>'
+```
+
+Which task, when several match: an open one before a concluded one (the latest 20; a dropped one never), then the closest
+link (`pr` link, branch, the task's own Jira key, a linked key), then the latest touched. Any other routine runs as
+before. When astern does not get to start the command (missing, older than 0.0.4, a refusal, silent for 20 s), it runs
+plainly, once; whoever creates a marker first runs it, so never twice, whatever the routine's own exit code.
+
+astern finds the hook that measures the cost in `$CLAUDE_CONFIG_DIR`, as my login shell sets it.
+
+Under `astern run` the command has **no terminal** (pipes, and nothing to read on stdin): an interactive `claude "…"`
+does not work there, use `claude -p`; tools may drop colours and buffer what they print. A command that ignores the
+hangup of Stop outlives it, as astern runs it in a session of its own, and a stopped run can leave its
+small `hub-routine.*` folder in the temporary folder. The rail's `↻` does not count these runs.
 
 **The page** (after Cockpit's Routines view)
 

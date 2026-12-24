@@ -4,7 +4,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { theme, focused, layout, run, setShared, shared, notify } from "herdr";
-import { ago, prState, commentsMessage, bulletsUnder, isTaskPr, checkSummary, jiraKeys, errorLine } from "./logic.js";
+import { ago, prState, commentsMessage, bulletsUnder, isTaskPr, checkSummary, jiraKeys, errorLine, activity } from "./logic.js";
 import { data, agentOf, taskOfSpace, reviewComments, prChecks, say, prsOf, sh, open as openUrl } from "./data.js";
 import { find } from "./side.js";
 import { button, chip, link, tint, GLYPH, lines, mono } from "./ui.js";
@@ -20,6 +20,10 @@ export const panel = {
     this.threads = [];
     this.sent = new Set();
     if (this.view === "brief" || this.view === "prs") cx.timer.every(15_000, (cx) => this.loadBrief(cx, true));
+    // `astern log` slows down with thousands of runs: read only while it is what the panel shows.
+    if (this.view === "brief") cx.timer.every(60_000, (cx) => {
+      if (this.doc === "activity" && find(layout(), "panel-body")?.active === "brief") this.loadActivity(cx, true);
+    });
     let tick = 0;
     if (this.view === "prs") cx.timer.every(15_000, (cx) => {
       const running = Object.values(this.checks ?? {}).some((c) => !c.error && checkSummary(c).running);
@@ -48,6 +52,42 @@ export const panel = {
       this.docs = docs;
       cx.notify();
     });
+  },
+
+  // The task's runs, decisions and moves (`astern log`), only once asked for.
+  loadActivity(cx, again) {
+    const task = taskHere();
+    if (!task || this.logReading || (!again && this.log?.id === task.id)) return;
+    if (this.log?.id !== task.id) this.log = { id: task.id };
+    const log = this.log;
+    this.logReading = true;
+    cx.spawn(async (cx) => {
+      const r = await sh("astern", ["log", log.id, "--json"]).catch((e) => ({ code: 1, stderr: String(e.message ?? e) }));
+      this.logReading = false;
+      try {
+        if (r.code !== 0) throw new Error(errorLine(r));
+        log.rows = activity(JSON.parse(r.stdout));
+        log.error = null;
+      } catch (e) {
+        log.error = `Could not read the activity: ${String(e.message ?? e).slice(0, 200)}`;
+      }
+      cx.notify();
+    });
+  },
+
+  activityList() {
+    const t = theme();
+    if (!this.log?.rows) return [div().text_color(this.log?.error ? t.blocked : t.dim).child(this.log?.error ?? "Loading…")];
+    const icon = { run: "↻", decision: "◇", move: "→" };
+    // A refresh that failed keeps the rows, and says they may be old.
+    const stale = this.log.error ? [div().pb(4).text_size(12).text_color(t.blocked).child(this.log.error)] : [];
+    return [...stale, ...this.log.rows.map((e) => h_flex().gap(8).items_start().py(4).text_size(12)
+      .child(div().w(12).flex_none().text_color(e.failed ? t.blocked : t.dim).child(icon[e.type]))
+      .child(v_flex().flex_1().min_w(0)
+        .child(h_flex().gap(6).child(div().child(e.times > 1 ? `${e.title} ×${e.times}` : e.title))
+          .when(Boolean(e.state), (el) => el.child(div().text_color(e.failed ? t.blocked : t.dim).child(e.state))))
+        .when(Boolean(e.detail), (el) => el.child(div().truncate().text_color(t.dim).child(e.detail))))
+      .child(div().flex_none().text_color(t.dim).child(ago(Date.now() - e.at))))];
   },
 
   loadComments(cx, again) {
@@ -111,21 +151,23 @@ export const panel = {
         .child(div().text_size(9).text_color(t.dim).child("⌘⌥B")));
   },
 
-  // ---- Brief: the task's brief (and handoff), as markdown ----
+  // ---- Brief: the task's brief (and handoff) as markdown, and its activity ----
   renderBrief(cx) {
     const t = theme();
     const task = taskHere();
     this.loadBrief(cx);
     if (!task) return this.emptyPanel("hub-brief", data()?.notice ?? "No hub task in this space.");
-    const docs = [["brief", "Brief"], ["handoff", "Handoff"]].filter(([k]) => this.docs[k]);
-    const doc = this.docs[this.doc] ? this.doc : "brief";
+    const docs = [["brief", "Brief"], ["handoff", "Handoff"], ["activity", "Activity"]].filter(([k]) => k !== "handoff" || this.docs[k]);
+    const doc = this.doc === "activity" || this.docs[this.doc] ? this.doc : "brief";
+    if (doc === "activity") this.loadActivity(cx);
     return v_flex().id("hub-brief").size_full().bg(t.chrome).text_color(t.foreground)
       .child(this.panelHeader(task))
-      .when(docs.length > 1, (el) => el.child(h_flex().gap(2).m(8).p(2).rounded(8).bg(t.surface).children(docs.map(([k, label]) =>
+      .child(h_flex().gap(2).m(8).p(2).rounded(8).bg(t.surface).children(docs.map(([k, label]) =>
         div().id(`doc-${k}`).flex_1().py(3).rounded(6).text_size(12).cursor_pointer().text_color(doc === k ? t.foreground : t.muted)
-          .bg(doc === k ? t.raised : t.surface).on_click((_e, cx) => { this.doc = k; cx.notify(); }).child(label)))))
+          .bg(doc === k ? t.raised : t.surface).on_click((_e, cx) => { this.doc = k; if (k === "activity") this.loadActivity(cx, true); cx.notify(); }).child(label))))
       .child(v_flex().id("brief-body").flex_1().min_h(0).overflow_y_scrollbar().px(14).py(10).text_size(13)
-        .child(this.docs[doc] ? TextView.markdown(`md-${task.id}-${doc}`, this.docs[doc]).selectable(true) : div().text_color(t.dim).child("No brief for this task.")));
+        .when(doc === "activity", (el) => el.children(this.log?.id === task.id ? this.activityList() : []))
+        .when(doc !== "activity", (el) => el.child(this.docs[doc] ? TextView.markdown(`md-${task.id}-${doc}`, this.docs[doc]).selectable(true) : div().text_color(t.dim).child("No brief for this task."))));
   },
 
   // ---- Review: unresolved threads and review bodies on the task's PRs, sent back to its agent ----

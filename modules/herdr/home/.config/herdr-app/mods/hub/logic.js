@@ -29,7 +29,11 @@ export const jiraKeys = (t) => [t.jira, ...(t.jira_links ?? [])].filter(Boolean)
 export function isTaskPr(t, pr) {
   const title = pr.title.toLowerCase();
   const branch = pr.branch?.toLowerCase() ?? "";
-  const byKey = jiraKeys(t).some((k) => title.includes(k.toLowerCase()) || branch.includes(k.toLowerCase()));
+  // A whole key: AB-1 is in "feat/ab-1_x", not in "AB-12" or "XAB-1".
+  const byKey = jiraKeys(t).some((k) => {
+    const whole = new RegExp(`(^|[^a-z0-9])${k.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\d)`);
+    return whole.test(title) || whole.test(branch);
+  });
   return Boolean(byKey || t.prLinks?.includes(pr.url) || (t.branch && branch === t.branch.toLowerCase()));
 }
 
@@ -277,12 +281,97 @@ export function withEvent(run, ev) {
   if (!ev) return run;
   const q = shq;
   const env = { HUB_EVENT: ev.event, HUB_PR_URL: ev.pr.url, HUB_PR_REPO: ev.pr.repo, HUB_PR_NUMBER: ev.pr.number, HUB_PR_BRANCH: ev.pr.branch, HUB_PR_TITLE: ev.pr.title,
-    HUB_PR_AGENT: ev.agent ?? "" };
+    HUB_PR_AGENT: ev.agent ?? "", HUB_TASK_ID: ev.task ?? "" };
   return `export ${Object.entries(env).map(([k, v]) => `${k}=${q(v)}`).join(" ")}; ${run}`;
 }
 
 // ---- Adding a task: its definition, then its repo ----
 const taskId = (id) => /^t-\d+$/.test(id);
+
+// ---- A pull request's routine, recorded on its task ----
+// The task it counts for: an open one before a concluded one, then the closest link (a `pr` link, the branch, its own
+// ticket, a linked one), then the latest touched.
+export function taskOfPr(d, pr) {
+  const rank = (t) => (t.prLinks?.includes(pr.url) ? 0 : t.branch && t.branch.toLowerCase() === pr.branch?.toLowerCase() ? 1
+    : t.jira && isTaskPr({ jira: t.jira }, pr) ? 2 : 3);
+  for (const list of [d.tasks, d.done]) {
+    const [hit] = (list ?? []).filter((t) => isTaskPr(t, pr))
+      .sort((a, b) => rank(a) - rank(b) || b.updated_at - a.updated_at || idNum(b.id) - idNum(a.id));
+    if (hit) return hit;
+  }
+}
+
+// Text from outside as one printable line, as astern takes a name or a reason.
+export const oneLine = (s) => Array.from(String(s ?? "")
+  .replace(/[\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, " ").trim()).slice(0, 200).join("");
+
+// Runs `cmd` under `astern run`. Whoever creates $d/ran first runs the command: the shell astern starts, or this one,
+// plainly, when astern did not get that far (missing, old, refusing, or silent for 20 s, then killed). Never both,
+// whatever astern's exit code. A stopped run is not started again.
+const ROUTINE = `zmodload zsh/zselect
+a=$1 id=$2 name=$3 why=$4 cmd=$5
+[[ -n $6 ]] && export CLAUDE_CONFIG_DIR=$6
+d=$(mktemp -d "\${TMPDIR:-/tmp}/hub-routine.XXXXXX") || exec zsh -lic $cmd
+# The command notes that it starts, in a file opened here: still read once the folder is removed, by it or another.
+: >$d/said && exec 3<$d/said || exec zsh -lic $cmd
+# No trap on HUP: closing the terminal signals its leader, this shell, and astern is told only once it dies.
+trap 'stopped=1' INT TERM
+( repeat 200; do [[ -L $d/ran ]] && exit; zselect -t 10; done
+  command ln -s plain $d/ran && kill -KILL $(<$d/pid) ) </dev/null >/dev/null 2>&1 &
+watch=$!
+zsh -f -c 'print $$ >$1; shift; exec "$@"' zsh $d/pid $a run $id --name=$name --why=$why -- zsh -f -c 'exec zsh -lic $1 3>&2 2>/dev/null' zsh "exec 2>&3 3>&-; command ln -s cmd \${(q)d}/ran 2>/dev/null || exit; builtin print x 2>/dev/null >>\${(q)d}/said; $cmd" 3<&-
+code=$?
+kill $watch 2>/dev/null
+command ln -s plain $d/ran 2>/dev/null
+ran=$(command readlink $d/ran)
+read -u3 said
+command rm -rf $d
+[[ $ran == cmd || $said == x ]] || (( stopped )) && exit $code
+exec zsh -lic $cmd`;
+
+// The argv of a routine's terminal. `cmd`: the command line, its event already in it (withEvent).
+export function routineArgs({ astern, claudeDir = "", id, name, why, cmd }) {
+  if (!taskId(id)) return ["zsh", "-lic", cmd];
+  return ["zsh", "-f", "-c", ROUTINE, "zsh", astern, id, oneLine(name) || "routine", oneLine(why) || "event", cmd, claudeDir];
+}
+
+// A run a routine made for a pull request, told by its reason: the board's own never have such a one.
+export const isRoutineRun = (run) => EVENTS.some((e) => run.why?.startsWith(`${e} `)) && /#\d+$/.test(run.why);
+
+// ---- A task's activity, from `astern log --json`: runs, decisions and moves, newest first, runs of one name in a row
+// as one. Every text in it is from outside: shown as plain text, one line.
+export function activity(events, max = 50) {
+  const list = Array.isArray(events) ? events : [];
+  const ends = new Map(list.filter((e) => e.kind === "run_ended").map((e) => [e.data?.run, e.data]));
+  const questions = new Map(list.filter((e) => e.kind === "asked").map((e) => [e.data?.decision, e.data?.question]));
+  const rows = [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const { seq, at, kind, data = {} } = list[i];
+    let row;
+    if (kind === "run_started") {
+      const last = rows.at(-1);
+      // The board's `close` never folds into a routine of that name: its failure would not show.
+      const routine = isRoutineRun(data);
+      if (last && last.name === data.name && last.routine === routine) {
+        last.times++;
+        continue;
+      }
+      const end = ends.get(data.run);
+      row = { type: "run", name: data.name, routine, times: 1, title: data.name, state: end ? `exit ${end.exit_code}` : "not ended",
+        failed: Boolean(end && end.exit_code !== 0), detail: end?.summary ?? data.why };
+    } else if (["asked", "answered", "withdrawn"].includes(kind)) {
+      const answer = data.answer?.join(", ") ?? data.text;
+      row = { type: "decision", title: kind === "asked" ? "Asked" : kind === "answered" ? `Answered: ${answer ?? ""}` : "Withdrawn",
+        detail: data.question ?? questions.get(data.decision) };
+    } else if (["captured", "moved", "held", "resumed"].includes(kind)) {
+      row = { type: "move", title: kind === "moved" ? `${data.from} → ${data.to}` : kind === "held" ? "On hold" : kind === "resumed" ? "Resumed" : "Captured",
+        detail: kind === "captured" ? "" : data.reason };
+    } else continue;
+    if (rows.length === max) break;
+    rows.push({ ...row, seq, at, title: oneLine(row.title), detail: oneLine(row.detail) });
+  }
+  return rows;
+}
 
 // Printed by a login shell's command before its own work: what stderr held until then is the shell's startup noise.
 export const RUN_MARK = "--hub-run--";

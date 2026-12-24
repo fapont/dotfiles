@@ -47,6 +47,7 @@ function world() {
       if (a === "ask") { w.asks.push(args.slice(1)); return ok({ id: "d-9", differs: w.differs }); }
       return ok([]);
     }
+    if (cmd === "zsh") return ok(Object.entries(w.store["hub.bin"]).map((b) => b.join("=")).join("\n"));
     if (cmd === "gh") return w.ghDown ? no("gh: bad gateway") : a === "api" ? ok({ data: { search: { nodes: w.openPrs } } }) : ok({ url: args[2], title: "y", headRefName: "z", ...w.linked });
     if (cmd === "hc" && a === "run") { w.runs.push(args); return ok("{}"); }
     if (cmd === "hc") return ok({ foreground: { cwd: "/w" } });
@@ -430,4 +431,49 @@ test("tools: looked up at each start, over the path kept on disk, and again afte
     // Then
     assert.deepEqual(seen, [["0.0.5"], ["0.0.5"], 1, ["0.0.5"], ["0.0.6"], 2], name);
   }
+});
+
+test("routine: a task's pull request run goes through astern, any other as before", async () => {
+  // Given
+  const w = world();
+  w.store["hub.bin"].astern = "/bin/astern";
+  const pr = { url: "u", repo: "kube", number: 12, branch: "b", title: "t" };
+  // When
+  await hub.runRoutine({ name: "close", run: "echo hi" }, { event: "ci-passed", task: "t-1", pr });
+  await hub.runRoutine({ name: "close", run: "echo hi" }, { event: "ci-passed", pr });
+  await hub.runRoutine({ name: "sweep", run: "echo hi" }, undefined, "scheduled · daily 09:00");
+  // Then
+  const argv = w.runs.map((a) => a.slice(a.indexOf("--") + 1));
+  assert.deepEqual(argv[0].slice(0, 2), ["zsh", "-f"]);
+  assert.deepEqual(argv[0].slice(4, 9), ["zsh", "/bin/astern", "t-1", "close", "ci-passed kube#12"]);
+  assert.deepEqual([argv[1].slice(0, 2), argv[1].length, argv[2]], [["zsh", "-lic"], 3, ["zsh", "-lic", "echo hi"]]);
+});
+
+test("routine: one due as the hub starts gets this start's astern, not the path kept on disk", async () => {
+  // Given
+  const w = world();
+  w.store["hub.bin"] = { astern: "/v/0.0.4/astern" };
+  const exec = w.exec;
+  w.exec = async (cmd, args) => (cmd === "zsh" ? ok("astern=/v/0.0.5/astern\nCLAUDE_CONFIG_DIR=/cfg") : exec(cmd, args));
+  const started = await import("./data.js?routine");
+  // When
+  await started.runRoutine({ name: "fix", run: "echo hi" }, { event: "ci-passed", task: "t-1", pr: { url: "u", repo: "kube", number: 12, branch: "b", title: "t" } });
+  // Then
+  assert.ok(w.runs[0].includes("/v/0.0.5/astern"), w.runs[0].join(" "));
+  assert.equal(w.runs[0].at(-1), "/cfg", "and the folder of my Claude settings");
+});
+
+test("routine: its run is not the board's, even under one of its names", async () => {
+  // Given: the board's close run has not started, a routine named close is running on the task
+  const w = world();
+  seed(w);
+  w.store["hub.followups"] = [{ task: "t-1", name: "close", why: "closed from the board", at: Date.now(), state: "starting" }];
+  const routine = { name: "close", why: "ci-passed kube#12", state: "running", started_at: Date.now() + 1 };
+  const exec = w.exec;
+  w.exec = (cmd, args) => (args[0] === "runs" ? Promise.resolve(ok([routine])) : exec(cmd, args));
+  // When
+  await hub.pollFollowups();
+  // Then
+  assert.equal(w.store["hub.running"], 0);
+  assert.equal(hub.followups()[0].state, "starting");
 });
