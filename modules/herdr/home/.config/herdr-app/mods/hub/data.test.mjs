@@ -188,6 +188,25 @@ function setting(w, value) {
   w.exec = (cmd, args) => (cmd === "yq" ? Promise.resolve(ok(args[1].startsWith(".close_ticket_tool") ? value : "")) : exec(cmd, args));
 }
 
+test("answer: lessons go to the project of the settings; without one the run fails and says so", async () => {
+  for (const [project, runs, said] of [["notes", 1, /^$/], ["", 0, /keep_project/]]) {
+    // Given
+    const w = world();
+    w.task.status = "concluded";
+    w.decisions.push(answered("keep", { answer: ["a lesson"] }));
+    seed(w);
+    const exec = w.exec;
+    w.exec = (cmd, args) => (cmd === "yq" ? Promise.resolve(ok(args[1].startsWith(".keep_project") ? project : "")) : exec(cmd, args));
+    // When
+    await hub.settleDecisions();
+    // Then
+    const [f] = hub.followups();
+    assert.deepEqual([w.runs.length, f.lessons], [runs, ["a lesson"]]);
+    assert.match(f.summary, said);
+    if (runs) assert.ok(w.runs[0].some((a) => a.includes('project "notes"')));
+  }
+});
+
 test("answer: nothing starts from a reopened task, an agent's answer, or a ticket that is held or has a PR", async () => {
   for (const [why, given] of [
     ["reopened", (w) => (w.task.status = "in_progress")],

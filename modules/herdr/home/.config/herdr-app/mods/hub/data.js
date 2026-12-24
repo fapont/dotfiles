@@ -436,7 +436,9 @@ async function startRun(f) {
         patch(f, { lessons });
         tools = mcpTools((await setting("keep_tools")) || KEEP_TOOLS);
         if (!tools.length) return fail("keep_tools in ~/.hub/state.yaml names no MCP tool.");
-        prompt = keepPrompt(f.task, lessons, tools);
+        const project = await setting("keep_project");
+        if (!project) return fail("Set keep_project in ~/.hub/state.yaml: the knowledge base project the lessons go to.");
+        prompt = keepPrompt(f.task, lessons, tools, project);
       } else {
         const { key, why } = await checkTicket(f.task);
         if (!key || !isCloseQuestion(d, key)) return drop(`${f.task}: ticket not closed`, why || "The answered question is not the board's.");

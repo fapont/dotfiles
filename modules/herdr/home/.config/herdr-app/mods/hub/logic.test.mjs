@@ -395,7 +395,7 @@ test("close: the runs' tools", async () => {
   assert.ok(settings.permissions.blockReadsOutsideWorkingDirectories);
   assert.deepEqual(Object.keys(settings), ["permissions", "hooks"]);
   assert.match(settings.hooks.SessionStart[0].hooks[0].command, /ASTERN_TASK.*astern hook claude-code/);
-  assert.deepEqual(actionFlags(["mcp__j__transition"]), ["--tools", "", "--setting-sources", "project,local", "--permission-mode", "dontAsk",
+  assert.deepEqual(actionFlags(["mcp__j__transition"]), ["--tools", "ToolSearch", "--setting-sources", "project,local", "--permission-mode", "dontAsk",
     "--disable-slash-commands", "--allowedTools", "mcp__j__transition"]);
 });
 
@@ -413,7 +413,7 @@ async function actionRun(tools, user = "{}") {
   stub("astern", 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"');
   stub("fnox", 'shift 2; exec "$@"');
   stub("claude", `printf '%s\\0' "$@" > ${dir}/argv; cp mcp.json ${dir}; echo "$CLAUDE_CODE_DISABLE_CLAUDE_MDS" > ${dir}/mds; echo HUB-OK`);
-  const args = runArgs({ id: "t-1", name: "keep", why: "d-1", prompt: keepPrompt("t-1", ["it's $(x)"], tools), tools });
+  const args = runArgs({ id: "t-1", name: "keep", why: "d-1", prompt: keepPrompt("t-1", ["it's $(x)"], tools, "my notes"), tools });
   const r = spawnSync("zsh", ["-f", "-c", ...args.slice(1)], { encoding: "utf8", env: { HOME: dir, CLAUDE_CONFIG_DIR: `${dir}/cfg`, TMPDIR: `${dir}/tmp`, PATH: `${dir}:${process.env.PATH}` } });
   const read = (f) => (fs.existsSync(`${dir}/${f}`) ? fs.readFileSync(`${dir}/${f}`, "utf8") : "");
   const argv = read("argv").split("\0");
@@ -437,7 +437,8 @@ test("close: a run that writes gets the servers of its tools, and none of my set
     assert.deepEqual([got.code, got.out, got.servers, got.settings.enabledPlugins, got.strict, got.mds, got.left], [0, "HUB-OK", servers, plugins, strict, "1", []], `${why}: ${got.err}`);
     assert.deepEqual(Object.keys(got.settings), ["hooks", "enabledPlugins"], why);
     assert.deepEqual(got.argv.slice(got.argv.indexOf("--allowedTools") + 1, -1), tools, why);
-    assert.ok(tools.every((t) => got.argv[1].includes(t)) && got.argv[1].includes("it's $(x)"), "the prompt names the tools");
+    assert.ok(tools.every((t) => got.argv[1].includes(t)) && got.argv[1].includes("it's $(x)") && got.argv[1].includes('project "my notes"'), "the prompt names the tools and the project");
+    assert.ok(got.argv[1].includes(`"select:${tools.join(",")}"`), "and how to load them");
   }
   assert.deepEqual([(await actionRun(["mcp__kb__x"], "")).code, (await actionRun(["mcp__kb__x"], "")).strict], [0, false], "no configuration file");
   const broken = await actionRun(["mcp__kb__x"], "{");
