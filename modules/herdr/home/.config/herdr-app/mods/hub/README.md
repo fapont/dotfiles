@@ -82,12 +82,20 @@ It needs astern 0.0.4: an older one still lists and adds, and says so.
 (`Done? open PR, uncommitted`); the second concludes the task (`astern move`) and closes its space. No agent is waited
 for, and if the move fails the space stays. Then, in the background:
 
-- a run `close` (`astern run`, in a herdr-core terminal with no space). Its script puts in a private folder
+- when the task holds lessons (`astern learn`, recorded along the way by any of its sessions), the board asks them at
+  once (`--key keep`), to tick in the Queue, with no agent: the newest 20, and the row says how many are left out;
+- else a run `close` (`astern run`, in a herdr-core terminal with no space). Its script puts in a private folder
   `brief.json`, `prs.json` (`gh pr view` of the task's pull requests) and an extract of the session's transcript; the
   agent reads them, with no shell, and replies 3 to 7 lessons, which the script checks and asks (`--key keep`);
 - the board itself asks `Close KEY?` (`--key close-ticket`) when the task has its own ticket, no other open task holds it
   and no PR of the task is open (mine, or linked to it with a `pr` link). While GitHub or astern does not answer, it says
   so and tries again at each refresh.
+
+Unfolded, a `keep` question (from either) takes a lesson of my own: Enter records it (`astern learn`), withdraws the
+question and asks it again with it, ticked; the other ticks stay. A lesson astern refuses (too long) stays in the field.
+While astern fails to give the lessons or to take the question, the board says so and tries again at each refresh.
+Lessons need astern 0.0.6: with an older one Done starts `close` as before, and there is no field. Sessions may run
+`astern learn` without asking (`modules/agents/claude/settings.d/10-permissions.json`).
 
 An answer, given in the Queue or with `astern answer`, starts its run once (`~/.hub/claims/`): `yes` moves the ticket,
 the lessons ticked are written to the knowledge base. Everything is checked again first (task still closed, answer still

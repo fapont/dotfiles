@@ -4,11 +4,13 @@ import { h_flex, v_flex, InputState, Input, TextView } from "gpui-base";
 import { theme, run, notify, shared, terminals, readTextFile } from "herdr";
 import { prState, prActions, columnOf, jiraKeys, costText, ago, defineLabel, swapDraft, QUEUE_KINDS } from "./logic.js";
 import { data, agentOf, prsOf, hub, say, sh, focusAgent, queue, ask, dismiss, handoffFile, addTask, define, moveReady, editBrief, hasBrief, answerRepo,
-  answerDecision, withdrawDecision, closeTask, closeWarning, runAgain, forget } from "./data.js";
+  answerDecision, withdrawDecision, learnLesson, closeTask, closeWarning, runAgain, forget } from "./data.js";
 import { chip, button, link, tint, GLYPH, heading } from "./ui.js";
 
 const STATUS = { captured: ["Captured", "muted"], ready: ["Ready", "accent"], in_progress: ["In progress", "working"],
   review: ["Review", "done"], merged: ["Merged", "done"], on_hold: ["On hold", "dim"], done: ["Done", "dim"] };
+// A lessons' question is asked again with each typed one: its row, ticks and draft follow the task, not the question.
+const rowId = (d) => (d.key === "keep" ? `keep-${d.task}` : d.id);
 const jiraUrl = (key) => `https://doctolib.atlassian.net/browse/${key}`;
 
 export const pages = {
@@ -54,6 +56,23 @@ export const pages = {
       if (!text || !asked) return;
       const sent = asked.key === "repo" ? answerRepo(asked, text, { free: true }) : answerDecision(asked, [text], { free: true });
       sent.then((ok) => ok && this.qDecision?.id === asked.id && this.answerInput.set_value(""));
+    });
+    // A lesson of my own, on the unfolded lessons' question.
+    this.lessonInput = InputState.new({ placeholder: "Add a lesson of my own… (Enter)" });
+    this.lessonDrafts = {};
+    this.lessonInput.on("submit", () => {
+      const text = this.lessonInput.value().trim();
+      const row = this.qOpen;
+      const asked = data()?.decisions?.find((d) => d.state === "open" && d.key === "keep" && rowId(d) === row);
+      if (!text || !asked || this.learning) return;
+      this.learning = true;
+      learnLesson(asked, text).finally(() => (this.learning = false)).then((mine) => {
+        if (mine === null) return;
+        (this.picks[row] ??= new Set()).add(mine);
+        delete this.lessonDrafts[row];
+        // Also redraws the row with its tick.
+        this.lessonInput.set_value(this.qOpen === row ? "" : this.lessonInput.value());
+      });
     });
   },
 
@@ -166,7 +185,9 @@ export const pages = {
     // A question's options: buttons, or lines to tick then send. Their words are only shown or sent back.
     const choices = (decision, id) => {
       const send = (answers) => (decision.key === "repo" ? answerRepo(decision, answers[0]) : answerDecision(decision, answers));
-      const picked = (this.picks[decision.id] ??= new Set());
+      const picked = (this.picks[rowId(decision)] ??= new Set());
+      const ticked = () => decision.options.filter((o) => picked.has(o));
+      const left = decision.key === "keep" ? (data()?.lessons?.[decision.task] ?? 0) - decision.options.length : 0;
       const drop = decision.key === "repo" ? null : button(`qw-${id}`, "Dismiss", () => withdrawDecision(decision));
       if (!decision.multi) return h_flex().flex_wrap().gap(6).px(36).pb(8)
         .children(decision.options.map((o, i) => button(`qa-${id}-${i}`, o, () => send([o]))))
@@ -176,8 +197,9 @@ export const pages = {
           .on_click((_e, cx) => { cx.stop_propagation(); if (!picked.delete(o)) picked.add(o); cx.notify(); })
           .child(div().flex_none().child(picked.has(o) ? "☑" : "☐"))
           .child(div().flex_1().min_w(0).child(o))))
+        .when(left > 0, (el) => el.child(div().text_size(11).text_color(t.dim).child(`${left} more lesson${left > 1 ? "s" : ""} left out`)))
         .child(h_flex().gap(6).pt(2)
-          .child(button(`qk-${id}`, `Send ${picked.size}`, () => picked.size && send(decision.options.filter((o) => picked.has(o))), { primary: true }))
+          .child(button(`qk-${id}`, `Send ${ticked().length}`, () => ticked().length && send(ticked()), { primary: true }))
           .child(drop ?? div()));
     };
     // A run that failed: its last line, to run again. The lessons it was to store stay here, selectable.
@@ -201,12 +223,14 @@ export const pages = {
     const taskRow = (x) => {
       const [glyph, , color] = KIND[x.kind];
       const { task, decision } = x;
-      const id = decision?.id ?? task.id;
+      const id = decision ? rowId(decision) : task.id;
       const unfolded = this.qOpen === id;
+      const learns = decision?.key === "keep" && data()?.lessons?.[decision.task] !== undefined;
       const head = h_flex().id(`q-${id}`).gap(10).items_center().px(12).py(8).cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => {
           const next = unfolded ? null : decision;
           this.answerInput.set_value(swapDraft(this.drafts, this.qDecision?.id, this.answerInput.value(), next?.id));
+          this.lessonInput.set_value(swapDraft(this.lessonDrafts, this.qDecision && rowId(this.qDecision), this.lessonInput.value(), unfolded ? null : id));
           this.qOpen = unfolded ? null : id;
           this.qDecision = next;
           cx.notify();
@@ -225,6 +249,8 @@ export const pages = {
         .when(unfolded && Boolean(decision?.body), (el) => el.child(div().px(36).pb(8).text_size(12).text_color(t.muted).child(decision.body)))
         .when(unfolded && Boolean(decision?.text), (el) => el.child(div().px(36).pb(10)
           .child(Input.new(this.answerInput).h(30).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12))))
+        .when(unfolded && learns, (el) => el.child(div().px(36).pb(10)
+          .child(Input.new(this.lessonInput).h(30).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12))))
         .when(unfolded && !decision, (el) => el.child(div().px(14).py(10).border_t(1).border_color(t.border).text_size(12.5)
           .child(TextView.markdown(`qb-${id}`, task.brief || "No brief.").selectable(true))));
     };

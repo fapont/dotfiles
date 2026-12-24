@@ -3,7 +3,8 @@
 import { agents, terminals, spaces, panes, exec, home, run, shared, setShared, notify, readTextFile, writeTextFile } from "herdr";
 import { isTaskPr, withEvent, fromAstern, latestDone, queueOf, defineArgs, errorLine, editArgs, repoSteps, isOwned, keepTasks, foldersOf, NO_REPO,
   PR_URL, ticketToClose, closeQuestion, isCloseQuestion, actionsDue, followupState, doneWarning, mcpTools, KEEP_TOOLS,
-  byAgent, chosen, wantsAction, keepPrompt, ticketPrompt, runArgs, closeArgs, routineArgs, isRoutineRun } from "./logic.js";
+  byAgent, chosen, wantsAction, keepPrompt, ticketPrompt, runArgs, closeArgs, routineArgs, isRoutineRun,
+  keepOptions, KEEP_QUESTION, MAX_OPTIONS } from "./logic.js";
 
 export const SHOWN = ["captured", "ready", "in_progress", "on_hold"];
 
@@ -67,12 +68,14 @@ async function fetchTasks() {
     const all = list.map(fromAstern);
     // Exit 2, a usage error: an astern with no `decisions`. Another failure: unknown, so nothing is asked from it.
     const old = asked.code === 2;
-    return { tasks: all.filter((t) => SHOWN.includes(t.status)), done: latestDone(all),
+    // How many lessons each task holds; no entry with an astern older than 0.0.6.
+    const lessons = Object.fromEntries(list.filter((t) => t.lessons !== undefined).map((t) => [t.id, t.lessons]));
+    return { lessons, tasks: all.filter((t) => SHOWN.includes(t.status)), done: latestDone(all),
       closed: all.filter((t) => !SHOWN.includes(t.status)).map((t) => t.id), decisions: asked.code === 0 ? JSON.parse(asked.stdout) : null,
       astern: true, old, notice: old ? OLD_ASTERN : null, tasksAt };
   } catch (e) {
     bins = null;
-    return { tasks: [], done: [], closed: [], decisions: null, astern: false, old: false, tasksAt,
+    return { lessons: {}, tasks: [], done: [], closed: [], decisions: null, astern: false, old: false, tasksAt,
       notice: `Tasks unavailable (${String(e.message ?? e)}). Is astern installed? mise bootstrap` };
   }
 }
@@ -328,8 +331,8 @@ export async function closeTask(t) {
   const session = a && terminals().find((x) => x.address === a.address)?.labels?.["claude.session"];
   const prs = [...prsOf(t), ...(data()?.merged ?? []).filter((pr) => isTaskPr(t, pr))].map((pr) => pr.url);
   // Recorded before the move: should the app quit, they still show and can be run.
-  const f = { task: t.id, name: "close", why: "closed from the board", session, prs: [...new Set([...prs, ...(t.refs ?? []).filter((u) => PR_URL.test(u))])] };
-  follow(f);
+  const f = follow({ task: t.id, name: "close", why: "closed from the board", session, pending: true,
+    prs: [...new Set([...prs, ...(t.refs ?? []).filter((u) => PR_URL.test(u))])] });
   setUnasked((l) => [...l.filter((x) => x !== t.id), t.id]);
   const moved = await astern("move", t.id, "concluded");
   if (moved.code !== 0) {
@@ -343,8 +346,69 @@ export async function closeTask(t) {
     if (r.code !== 0) failed(`${t.id} is concluded, but its space did not close`, r);
   }
   await loadTasks();
-  await startRun(f);
+  await propose(f);
   await settleAsks();
+}
+
+// A `pending` follow-up is a question still to settle, retried at every refresh until astern has it. After Done: the
+// task's lessons to tick, else (none, or an astern with no `lessons`) the `close` run that proposes some. With
+// `options`: the question asked again, a typed lesson added, in place of `decision`.
+async function propose(f) {
+  try {
+    if (f.options) {
+      const d = (await json("astern", ["decisions", f.task, "--key", "keep", "--json"])).find((x) => x.id === f.decision);
+      // Answered meanwhile: that answer counts.
+      if (d?.state === "answered") return forget(f);
+      if (d?.state === "open") {
+        const r = await astern("withdraw", d.id);
+        if (r.code !== 0) throw new Error(errorLine(r));
+      }
+      return await askKeep(f, f.options);
+    }
+    const { status } = await json("astern", ["show", f.task, "--json"]);
+    if (status === "dropped") return forget(f);
+    if (status !== "concluded") return;
+    const r = await astern("lessons", f.task, "--json");
+    // Exit 2, a usage error: an astern with no `lessons`.
+    if (r.code !== 0 && r.code !== 2) throw new Error(errorLine(r));
+    const options = r.code === 0 ? keepOptions(JSON.parse(r.stdout)) : [];
+    if (options.length) return await askKeep(f, options);
+    // Once across copies: unlike a question, a run started twice stays two.
+    if (await claim(`close.${f.task}.${f.at}`)) await startRun({ ...f, pending: false });
+  } catch (e) {
+    const why = String(e.message ?? e).slice(0, 200);
+    if (warned.has(`${f.task} ${why}`)) return;
+    warned.add(`${f.task} ${why}`);
+    notify({ title: `${f.task}: lessons not asked yet`, body: why, level: "warning" });
+  }
+}
+
+// Under an open key, astern gives back the open question: never two.
+async function askKeep(f, options) {
+  const r = await astern("ask", f.task, KEEP_QUESTION, "--key", "keep", "--multi", "--json", ...options.map((o) => `--option=${o}`));
+  if (r.code !== 0) throw new Error(errorLine(r));
+  forget(f);
+  if (JSON.parse(r.stdout).differs) notify({ title: `${f.task}: lessons not asked`, body: "Another question already waits under keep.", level: "warning" });
+  await reloadTasks();
+}
+
+// A lesson typed in the question's row: recorded, then the question asked again with it. Returns its text as astern
+// holds it, or null when the field must keep what was typed.
+export async function learnLesson(decision, text) {
+  const r = await astern("learn", "--json", BY_ME, "--", decision.task, text);
+  if (r.code !== 0) return failed(`${decision.task}: lesson not recorded`, r), null;
+  const mine = JSON.parse(r.stdout).lesson.text;
+  if (decision.options.includes(mine)) return mine;
+  const list = await astern("lessons", decision.task, "--json");
+  if (list.code !== 0) return failed(`${decision.task}: lesson recorded, not shown`, list), null;
+  const options = keepOptions(JSON.parse(list.stdout), decision.options, mine);
+  if (options.length > MAX_OPTIONS) {
+    notify({ title: `${decision.task}: lesson recorded, not shown`, body: "The question is full.", level: "warning" });
+    return mine;
+  }
+  // Recorded before the question is withdrawn, so that its proposals cannot be lost.
+  await propose(follow({ task: decision.task, name: "keep", why: "asked again", decision: decision.id, options, pending: true }));
+  return mine;
 }
 
 // Read afresh, before asking and again before acting: the task, who shares its ticket, my open PRs and its linked
@@ -365,6 +429,7 @@ export async function settleAsks() {
   if (asking) return;
   asking = true;
   try {
+    for (const f of followups().filter((x) => x.pending)) await propose(f);
     for (const id of shared("hub.unasked") ?? []) await askTicket(id);
   } finally {
     asking = false;
@@ -509,7 +574,7 @@ export async function pollFollowups() {
   const running = await json("astern", ["runs", "--running", "--json"]).catch(() => null);
   if (running) setShared("hub.running", running.filter((r) => !isRoutineRun(r)).length);
   let ended = false;
-  for (const f of followups().filter((x) => x.state !== "failed")) {
+  for (const f of followups().filter((x) => x.state !== "failed" && !x.pending)) {
     const runs = await json("astern", ["runs", f.task, "--json"]).catch(() => null);
     if (!runs) continue;
     const { state, summary } = followupState(f, runs, Date.now());
