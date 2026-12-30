@@ -112,6 +112,13 @@ minus = 'equal'      # the `- _` key, right of `)`
     if.app-id = 'com.anthropic.claudefordesktop'
     run       = ['move-node-to-workspace C']
 
+# Multi-account: stacked floating windows. focus-follows-mouse picks the most
+# recently used floating window under the mouse, so it does not undo the game's
+# own "bring window to front in combat" option, as it does with tiles.
+[[on-window-detected]]
+    if.app-id = 'com.Ankama.Dofus'
+    run       = ['layout floating', 'move-node-to-workspace D']
+
 ##################
 ### Workspaces ###
 ##################
@@ -166,6 +173,10 @@ minus = 'equal'      # the `- _` key, right of `)`
     alt-cmd-ctrl-o = 'workspace O'
     alt-cmd-ctrl-g = 'workspace G'
     alt-cmd-ctrl-c = 'workspace C'
+    alt-cmd-ctrl-d = 'workspace D'
+    # Next Dofus character, in window-id order. Not `focus dfs-next`: it reverses the
+    # order of same-position floating windows on each call, so it skips the 3rd one.
+    alt-cmd-ctrl-n = '''exec-and-forget c=$(aerospace list-windows --focused); w=$(aerospace list-windows --workspace D | sort -n); aerospace focus --window-id "$({ echo "$w" | awk -v c="${c%% *}" '$1 > c+0'; echo "$w"; } | awk '{print $1; exit}')"'''
 
     # See: https://nikitabobko.github.io/AeroSpace/commands#move-node-to-workspace
     alt-cmd-ctrl-shift-1 = 'move-node-to-workspace 1'
