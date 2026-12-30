@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 
-const herdr = ["agents", "terminals", "spaces", "panes", "exec", "home", "run", "shared", "setShared", "notify", "readTextFile", "writeTextFile", "theme", "settings", "focused"];
+const herdr = ["agents", "terminals", "spaces", "panes", "exec", "home", "run", "shared", "setShared", "notify", "readTextFile", "writeTextFile", "theme", "settings", "focused", "layout"];
 // An element whose every method gives it back, keeping what a click runs and what it holds.
 const EL = `const el = () => new Proxy({ held: [] }, { get: (o, k, me) => (k === "held" || k === "click" ? o[k] : (...a) => {
   if (k === "on_click") o.click = a[0];
@@ -22,6 +22,7 @@ registerHooks({
 globalThis.herdrWorld = { home: () => "/home/u" }; // read as data.js loads
 const { pages } = await import("./pages.js");
 const { settleRepos } = await import("./data.js");
+const { panel } = await import("./panel.js");
 
 const ok = (v = "") => ({ code: 0, stdout: typeof v === "string" ? v : JSON.stringify(v), stderr: "" });
 
@@ -144,4 +145,31 @@ test("cards: Start and Drop run astern, not the hub session; Drop takes a second
   assert.deepEqual([armed, dropped], [0, [["move", "t-1", "dropped", "--reason=not needed"]]]);
   assert.equal(spaces[0][1], "space.new");
   assert.ok(w.calls.some((a) => a[0] === "move" && a[2] === "in_progress"));
+});
+
+test("activity: draws a line per actor over the list, from `astern timeline`; an older astern is one plain line", async () => {
+  // Given
+  const w = world({ id: "t-1", title: "x", status: "in_progress", repos: [], links: [] });
+  w.focused = () => ({ space: "sp1" });
+  w.store["hub.data"] = { tasks: [{ id: "t-1", title: "x", herdr: "sp1" }] };
+  const entries = [{ at: 1, ended_at: 60_001, actor: "agent", kind: "turn", data: { session: "s", output_tokens: 5 } },
+    { at: 70_000, actor: "github", kind: "pull_request", data: { url: "https://github.com/o/k/pull/7", step: "opened" } }];
+  const exec = w.exec;
+  let timeline = ok(entries);
+  w.exec = async (cmd, args) => (args[0] === "timeline" ? timeline : exec(cmd, args));
+  const view = Object.create(panel);
+  const work = [];
+  const cx = { notify() {}, spawn: (f) => work.push(f(cx)) };
+  const all = (e) => (typeof e === "string" ? [e] : [e, ...(e?.held ?? []).flatMap(all)]);
+  const shows = () => view.activityList().flatMap(all).filter((x) => typeof x === "string");
+  // When
+  view.loadActivity(cx, true);
+  await Promise.all(work);
+  const read = shows();
+  timeline = { code: 2, stdout: "", stderr: "unrecognized subcommand 'timeline'" };
+  view.loadActivity(cx, true);
+  await Promise.all(work);
+  // Then
+  for (const text of ["Me", "Agent", "Routines", "GitHub", "○", "Turn", "5 out", "PR opened", "k#7"]) assert.ok(read.includes(text), text);
+  assert.deepEqual(shows(), ["The activity needs astern 0.0.11."]);
 });

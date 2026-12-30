@@ -662,24 +662,88 @@ test("routines: a stopped run is not started again", async () => {
   }
 });
 
-test("activity: newest first, bounded, runs of one name in a row as one, one line each", async () => {
+const entry = (at, kind, data = {}, actor = "person", ended_at) => ({ at, actor, kind, data, ...(ended_at === undefined ? {} : { ended_at }) });
+
+test("activity: newest first, runs of one name in a row as one, one line each", async () => {
   const { activity } = await import("./logic.js");
-  const e = (seq, kind, data) => ({ seq, at: seq, kind, data });
+  const run = (at, why, exit_code, summary) => entry(at, "run", { name: "fix", why, exit_code, summary, state: exit_code == null ? "running" : "ended" }, "routine", exit_code == null ? null : at);
   const rows = activity([
-    e(1, "captured", {}), e(2, "moved", { from: "captured", to: "ready" }), e(3, "edited", { brief: "x" }),
-    e(4, "run_started", { run: "r-1", name: "fix", why: "ci-failed k#1" }), e(5, "run_ended", { run: "r-1", exit_code: 0, summary: "old" }),
-    e(6, "run_started", { run: "r-2", name: "fix", why: "ci-passed k#1" }), e(7, "run_ended", { run: "r-2", exit_code: 2, summary: "no\u001b[2J\nway" }),
-    e(8, "asked", { decision: "d-1", question: "Keep?" }), e(9, "answered", { decision: "d-1", answer: ["a", "b"] }),
-    e(10, "run_started", { run: "r-3", name: "fix", why: "by hand" }),
+    entry(1, "captured"), entry(2, "moved", { from: "captured", to: "ready" }), entry(3, "edited", { brief: "x" }),
+    run(4, "ci-failed k#1", 0, "old"), run(6, "ci-passed k#1", 2, "no\u001b[2J\nway"),
+    entry(8, "asked", { decision: "d-1", question: "Keep?" }), entry(9, "answered", { decision: "d-1", answer: ["a", "b"] }),
+    run(10, "by hand", null),
   ]);
   assert.deepEqual(rows.map((r) => [r.title, r.times, r.state, r.detail]), [
-    ["fix", 1, "not ended", "by hand"],
+    ["fix", 1, "running", "by hand"],
     ["Answered: a, b", undefined, undefined, "Keep?"], ["Asked", undefined, undefined, "Keep?"],
     ["fix", 2, "exit 2", "no [2J way"],
     ["captured → ready", undefined, undefined, ""], ["Captured", undefined, undefined, ""],
   ]);
-  assert.equal(activity(Array.from({ length: 80 }, (_, i) => e(i, "held", { reason: "r" }))).length, 50);
+  assert.equal(activity(Array.from({ length: 80 }, (_, i) => entry(i, "held", { reason: "r" }))).length, 80);
   assert.deepEqual(activity(null), []);
+});
+
+test("activity: a turn holds the wait after it; its tokens show when its cost is unknown, an unknown figure never", async () => {
+  const { activity } = await import("./logic.js");
+  const turn = (at, end, data) => entry(at, "turn", { session: "s", ...data }, "agent", end);
+  const rows = activity([
+    turn(0, 120_000, { started_by: "person", cost_usd: null, output_tokens: 3200, input_tokens: 40, cache_read_tokens: 144_960, tool_calls: 12, tool_errors: 2 }),
+    entry(120_000, "wait", { session: "s", until: "board" }, "agent", 3_720_000),
+    entry(3_700_000, "woken", { why: "CI red" }, "board"),
+    turn(3_720_000, 3_750_000, { started_by: "board", cost_usd: 0.5, output_tokens: 9 }),
+    turn(4_000_000, null, { session_running: true }),
+    entry(4_000_001, "turn", { session: "r" }, "routine", 4_000_002),
+    entry(4_100_000, "pull_request", { url: "https://github.com/o/k/pull/7", step: "merged" }, "github"),
+  ], 4_300_000);
+  assert.deepEqual(rows.map((r) => [r.title, r.state, r.detail]), [
+    ["PR merged", undefined, "k#7"],
+    ["Turn", "running", ""],
+    ["Turn by the board", "<1m", "$0.50"],
+    ["Woken by the board", undefined, "CI red"],
+    ["Turn by me", "2m", "3.2k out · 145k in · 12 tool calls · 2 in error · waited 1h"],
+  ]);
+});
+
+// One string per line: "#" work, "." wait, "=" run, a glyph, or a space, one character a column.
+const drawn = (g) => g.lines.map((l) => l.cells.map((c) => c.glyph || { work: "#", wait: ".", run: "=" }[c.bar] || " ").join(""));
+const MIN = 60_000, HOUR = 60 * MIN;
+
+test("timeline: a column per point and per interval, one cell per line; a night is capped and says so", async () => {
+  const { timeline } = await import("./logic.js");
+  const g = timeline([
+    entry(0, "captured"),
+    entry(MIN, "turn", { session: "s" }, "agent", 16 * MIN),
+    entry(16 * MIN, "wait", { session: "s" }, "agent", 14 * HOUR + 16 * MIN),
+    entry(16 * MIN, "asked", {}, "agent"),
+    entry(14 * HOUR + 16 * MIN, "turn", { session: "s", session_running: true }, "agent", null),
+  ], 14 * HOUR + 17 * MIN);
+  assert.deepEqual(drawn(g), ["+     ", "  #?.#", "      ", "      "]);
+  assert.deepEqual(g.columns.map((c) => [c.px, c.label]), [[16, ""], [10, ""], [31, ""], [16, ""], [120, "14 h"], [10, ""]]);
+});
+
+test("timeline: close points keep their own places, a wake its mark; the last entries only", async () => {
+  const { timeline } = await import("./logic.js");
+  const g = timeline([entry(0, "captured"), entry(1, "woken", {}, "board"), entry(1, "asked", {}, "agent"), entry(2, "answered")], 3);
+  assert.deepEqual(drawn(g), ["+   ◆", "  ↯?  ", "     ", "     "]);
+  assert.deepEqual([g.columns[2].px, g.lines[1].cells[2].tone], [32, "woken"]);
+  const long = timeline(Array.from({ length: 75 }, (_, i) => entry(i, "held")), 80);
+  assert.deepEqual([long.earlier, long.lines[0].cells.filter((c) => c.glyph).length], [15, 60]);
+});
+
+test("timeline: an open run goes up to now; a turn left without end before another takes no time", async () => {
+  const { timeline } = await import("./logic.js");
+  const g = timeline([
+    entry(0, "turn", { session: "s" }, "agent", null),
+    entry(MIN, "turn", { session: "s" }, "agent", 2 * MIN),
+    entry(3 * MIN, "run", { name: "fix" }, "routine", null),
+  ], 4 * MIN);
+  assert.deepEqual(drawn(g), ["     ", "# #  ", "    =", "     "]);
+  // Interrupted: it stopped at a time nobody knows, not now.
+  const dead = timeline([entry(0, "run", { name: "fix", state: "interrupted" }, "routine", null)], 60 * MIN);
+  assert.equal(dead.columns.length, 1);
+  // Nor is a turn whose session nobody sees running.
+  const old = timeline([entry(0, "turn", { session: "s", session_running: false }, "agent", null)], 60 * MIN);
+  assert.equal(old.columns.length, 1);
 });
 
 test("PRs match a task by a whole Jira key, in any case", () => {
@@ -690,13 +754,10 @@ test("PRs match a task by a whole Jira key, in any case", () => {
 
 test("activity: a typed answer is shown; a routine's run never hides the board's under its name", async () => {
   const { activity } = await import("./logic.js");
-  const e = (seq, kind, data) => ({ seq, at: seq, kind, data });
-  assert.equal(activity([e(1, "answered", { decision: "d-1", text: "another folder" })])[0].title, "Answered: another folder");
-  const rows = activity([
-    e(1, "run_started", { run: "r-1", name: "close", why: "closed from the board" }), e(2, "run_ended", { run: "r-1", exit_code: 1 }),
-    e(3, "run_started", { run: "r-2", name: "close", why: "ci-passed k#1" }), e(4, "run_started", { run: "r-3", name: "close", why: "merged k#1" }),
-  ]);
-  assert.deepEqual(rows.map((r) => [r.times, r.failed]), [[2, false], [1, true]]);
+  assert.equal(activity([entry(1, "answered", { decision: "d-1", text: "another folder" })])[0].title, "Answered: another folder");
+  const run = (at, why, exit_code) => entry(at, "run", { name: "close", why, exit_code }, "routine", exit_code == null ? null : at);
+  const rows = activity([run(1, "closed from the board", 1), run(3, "ci-passed k#1"), run(4, "merged k#1")]);
+  assert.deepEqual(rows.map((r) => [r.times, Boolean(r.failed)]), [[2, false], [1, true]]);
 });
 
 test("lessons' question: the newest 20, proposals and the typed one kept", async () => {
@@ -712,8 +773,7 @@ test("lessons' question: the newest 20, proposals and the typed one kept", async
 
 test("activity: a recorded lesson, and its removal", async () => {
   const { activity } = await import("./logic.js");
-  const e = (seq, kind, data) => ({ seq, at: seq, kind, data });
-  const rows = activity([e(1, "learned", { lesson: "l-001", text: "a\nb" }), e(2, "unlearned", { lesson: "l-001" })]);
+  const rows = activity([entry(1, "learned", { lesson: "l-001", text: "a\nb" }), entry(2, "unlearned", { lesson: "l-001" })]);
   assert.deepEqual(rows.map((r) => [r.type, r.title, r.detail]), [["lesson", "Lesson removed", "a b"], ["lesson", "a b", ""]]);
 });
 
